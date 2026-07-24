@@ -29,6 +29,7 @@
 #include <api/schematic/schematic_commands.pb.h>
 #include <api/schematic/schematic_erc.pb.h>
 #include <api/schematic/schematic_jobs.pb.h>
+#include <api/schematic/schematic_simulation.pb.h>
 #include <kiid.h>
 
 using namespace kiapi;
@@ -151,6 +152,9 @@ private:
 
     HANDLER_RESULT<kiapi::schematic::commands::RunSchematicErcResponse>
     handleRunSchematicErc( const HANDLER_CONTEXT<kiapi::schematic::commands::RunSchematicErc>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::RunSchematicSimResponse>
+    handleRunSchematicSim( const HANDLER_CONTEXT<kiapi::schematic::commands::RunSchematicSim>& aCtx );
 
     HANDLER_RESULT<kiapi::schematic::types::PlaceSymbolResponse>
     handlePlaceSymbol( const HANDLER_CONTEXT<kiapi::schematic::types::PlaceSymbol>& aCtx );

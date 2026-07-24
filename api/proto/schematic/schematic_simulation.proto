@@ -1,0 +1,71 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright (C) 2024 KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+syntax = "proto3";
+
+package kiapi.schematic.commands;
+
+import "common/types/base_types.proto";
+
+// Whether a simulation result vector holds real or complex values.
+enum SimVectorType
+{
+  SVT_UNKNOWN = 0;
+  SVT_REAL = 1;
+  SVT_COMPLEX = 2;
+}
+
+// A single named result vector (signal) from a completed simulation run.
+message SimVector
+{
+  // Vector name in Spice convention (e.g. "V(3)", "I(R1)", "time", "frequency").
+  string name = 1;
+
+  SimVectorType type = 2;
+
+  // Real part of each sample. For SVT_REAL vectors this is the full value.
+  repeated double re = 3;
+
+  // Imaginary part of each sample. Empty for SVT_REAL vectors.
+  repeated double im = 4;
+}
+
+// Runs a headless ngspice simulation against the active schematic and returns the
+// resulting vectors inline over IPC, rather than requiring the interactive simulator GUI.
+message RunSchematicSim
+{
+  // Which schematic document to simulate.
+  kiapi.common.types.DocumentSpecifier document = 1;
+
+  // Optional Spice simulation command (e.g. ".tran 1u 1m") overriding the schematic's own
+  // embedded simulation command. Empty uses the schematic's own directive.
+  string sim_command = 2;
+}
+
+message RunSchematicSimResponse
+{
+  // False if ngspice reported a parse or model error; see log for details.
+  bool success = 1;
+
+  // ngspice console log captured during the run, for diagnosing failures.
+  string log = 2;
+
+  // The simulation result vectors. Empty when success is false.
+  repeated SimVector vectors = 3;
+}

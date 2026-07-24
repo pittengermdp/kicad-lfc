@@ -40,6 +40,7 @@ set( KIAPI_PROTO_SRCS
     schematic/schematic_commands.proto
     schematic/schematic_erc.proto
     schematic/schematic_jobs.proto
+    schematic/schematic_simulation.proto
     )
 
 # Generated C++ code must be in the build dir; it is dependent on the version of protoc installed

@@ -60,6 +60,12 @@
 #include <tool/tool_action.h>
 #include <tool/tool_manager.h>
 #include <tools/sch_selection_tool.h>
+#include <richio.h>
+#include <netlist_exporters/netlist_exporter_spice.h>
+#include <sim/simulator.h>
+#include <sim/spice_simulator.h>
+#include <sim/ngspice.h>
+#include <sim/simulator_reporter.h>
 
 #include <api/common/types/base_types.pb.h>
 
@@ -166,6 +172,9 @@ API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
     registerHandler<kiapi::schematic::commands::RunSchematicErc,
                     kiapi::schematic::commands::RunSchematicErcResponse>(
             &API_HANDLER_SCH::handleRunSchematicErc );
+    registerHandler<kiapi::schematic::commands::RunSchematicSim,
+                    kiapi::schematic::commands::RunSchematicSimResponse>(
+            &API_HANDLER_SCH::handleRunSchematicSim );
     registerHandler<PlaceSymbol, PlaceSymbolResponse>( &API_HANDLER_SCH::handlePlaceSymbol );
     registerHandler<GetSchematicHierarchy, SchematicHierarchyResponse>( &API_HANDLER_SCH::handleGetSchematicHierarchy );
     registerHandler<GetPageSettings, types::PageSettings>( &API_HANDLER_SCH::handleGetPageSettings );
@@ -1579,6 +1588,127 @@ HANDLER_RESULT<kiapi::schematic::commands::RunSchematicErcResponse> API_HANDLER_
     }
 
     response.set_total_violations( static_cast<int32_t>( response.violations_size() ) );
+
+    return response;
+}
+
+
+namespace
+{
+
+class API_SIM_REPORTER : public SIMULATOR_REPORTER
+{
+public:
+    REPORTER& Report( const wxString& aText, SEVERITY aSeverity = RPT_SEVERITY_UNDEFINED ) override
+    {
+        m_log << aText << "\n";
+        return *this;
+    }
+
+    bool HasMessage() const override { return false; }
+
+    void OnSimStateChange( SIMULATOR* aObject, SIM_STATE aNewState ) override {}
+
+    wxString m_log;
+};
+
+} // namespace
+
+
+HANDLER_RESULT<kiapi::schematic::commands::RunSchematicSimResponse> API_HANDLER_SCH::handleRunSchematicSim(
+        const HANDLER_CONTEXT<kiapi::schematic::commands::RunSchematicSim>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.document() );
+
+    if( !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    std::shared_ptr<SPICE_SIMULATOR> simulator = SIMULATOR::CreateInstance( "ngspice" );
+
+    if( !simulator )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNIMPLEMENTED );
+        e.set_error_message( "Could not create the ngspice simulator instance" );
+        return tl::unexpected( e );
+    }
+
+    NGSPICE* ngspice = static_cast<NGSPICE*>( simulator.get() );
+
+    API_SIM_REPORTER reporter;
+    ngspice->SetReporter( &reporter );
+    ngspice->Clean();
+
+    NETLIST_EXPORTER_SPICE netlistExporter( schematic() );
+    STRING_FORMATTER netlistFormatter;
+    WX_STRING_REPORTER netlistReporter;
+
+    wxString simCommand = wxString::FromUTF8( aCtx.Request.sim_command() );
+    bool netlistOk = netlistExporter.DoWriteNetlist( simCommand,
+                                                     NETLIST_EXPORTER_SPICE::OPTION_SIM_COMMAND,
+                                                     netlistFormatter, netlistReporter );
+
+    kiapi::schematic::commands::RunSchematicSimResponse response;
+
+    if( !netlistOk )
+    {
+        ngspice->SetReporter( nullptr );
+        response.set_success( false );
+        response.set_log( netlistReporter.GetMessages().ToUTF8() );
+        return response;
+    }
+
+    ngspice->Command( "set ngbehavior=ps" );
+
+    bool ran = false;
+
+    if( ngspice->LoadNetlist( netlistFormatter.GetString() ) && ngspice->Run() )
+    {
+        while( ngspice->IsRunning() )
+            wxMilliSleep( 20 );
+
+        ran = true;
+    }
+
+    ngspice->SetReporter( nullptr );
+
+    response.set_success( ran );
+    response.set_log( reporter.m_log.ToUTF8() );
+
+    if( ran )
+    {
+        for( const std::string& vectorName : ngspice->AllVectors() )
+        {
+            kiapi::schematic::commands::SimVector* vector = response.add_vectors();
+            vector->set_name( vectorName );
+
+            std::vector<COMPLEX> complexValues = ngspice->GetComplexVector( vectorName );
+            bool                 isComplex = false;
+
+            for( const COMPLEX& value : complexValues )
+            {
+                if( value.imag() != 0.0 )
+                {
+                    isComplex = true;
+                    break;
+                }
+            }
+
+            vector->set_type( isComplex ? kiapi::schematic::commands::SimVectorType::SVT_COMPLEX
+                                        : kiapi::schematic::commands::SimVectorType::SVT_REAL );
+
+            for( const COMPLEX& value : complexValues )
+            {
+                vector->add_re( value.real() );
+
+                if( isComplex )
+                    vector->add_im( value.imag() );
+            }
+        }
+    }
 
     return response;
 }
