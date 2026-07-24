@@ -108,6 +108,26 @@ private:
     HANDLER_RESULT<commands::GetItemsResponse>
     handleGetItemsById( const HANDLER_CONTEXT<commands::GetItemsById>& aCtx );
 
+    HANDLER_RESULT<commands::RunActionResponse> handleRunAction(
+            const HANDLER_CONTEXT<commands::RunAction>& aCtx );
+
+    HANDLER_RESULT<commands::SelectionResponse> handleGetSelection(
+            const HANDLER_CONTEXT<commands::GetSelection>& aCtx );
+
+    HANDLER_RESULT<google::protobuf::Empty> handleClearSelection(
+            const HANDLER_CONTEXT<commands::ClearSelection>& aCtx );
+
+    HANDLER_RESULT<commands::SelectionResponse> handleAddToSelection(
+            const HANDLER_CONTEXT<commands::AddToSelection>& aCtx );
+
+    HANDLER_RESULT<commands::SelectionResponse> handleRemoveFromSelection(
+            const HANDLER_CONTEXT<commands::RemoveFromSelection>& aCtx );
+
+    HANDLER_RESULT<commands::CreateItemsResponse> handleParseAndCreateItemsFromString(
+            const HANDLER_CONTEXT<commands::ParseAndCreateItemsFromString>& aCtx );
+
+    std::optional<ApiResponseStatus> checkForHeadless( const std::string& aCommandName ) const;
+
     HANDLER_RESULT<types::RunJobResponse>
     handleRunSchematicJobExportSvg( const HANDLER_CONTEXT<kiapi::schematic::jobs::RunSchematicJobExportSvg>& aCtx );
 

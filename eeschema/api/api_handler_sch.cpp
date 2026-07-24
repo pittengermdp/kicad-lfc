@@ -55,6 +55,11 @@
 #include <project.h>
 #include <wildcards_and_files_ext.h>
 #include <wx/filename.h>
+#include <tool/action_manager.h>
+#include <tool/actions.h>
+#include <tool/tool_action.h>
+#include <tool/tool_manager.h>
+#include <tools/sch_selection_tool.h>
 
 #include <api/common/types/base_types.pb.h>
 
@@ -133,6 +138,16 @@ API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
 
     registerHandler<GetItems, GetItemsResponse>( &API_HANDLER_SCH::handleGetItems );
     registerHandler<GetItemsById, GetItemsResponse>( &API_HANDLER_SCH::handleGetItemsById );
+
+    registerHandler<RunAction, RunActionResponse>( &API_HANDLER_SCH::handleRunAction );
+    registerHandler<GetSelection, SelectionResponse>( &API_HANDLER_SCH::handleGetSelection );
+    registerHandler<ClearSelection, google::protobuf::Empty>(
+            &API_HANDLER_SCH::handleClearSelection );
+    registerHandler<AddToSelection, SelectionResponse>( &API_HANDLER_SCH::handleAddToSelection );
+    registerHandler<RemoveFromSelection, SelectionResponse>(
+            &API_HANDLER_SCH::handleRemoveFromSelection );
+    registerHandler<ParseAndCreateItemsFromString, CreateItemsResponse>(
+            &API_HANDLER_SCH::handleParseAndCreateItemsFromString );
 
     registerHandler<RunSchematicJobExportSvg, types::RunJobResponse>(
             &API_HANDLER_SCH::handleRunSchematicJobExportSvg );
@@ -546,6 +561,214 @@ HANDLER_RESULT<GetItemsResponse> API_HANDLER_SCH::handleGetItemsById( const HAND
     }
 
     response.set_status( ItemRequestStatus::IRS_OK );
+    return response;
+}
+
+
+std::optional<ApiResponseStatus> API_HANDLER_SCH::checkForHeadless( const std::string& aCommandName ) const
+{
+    if( m_frame )
+        return std::nullopt;
+
+    ApiResponseStatus e;
+    e.set_status( ApiStatusCode::AS_UNIMPLEMENTED );
+    e.set_error_message( fmt::format( "{} is not available in headless mode", aCommandName ) );
+    return e;
+}
+
+
+HANDLER_RESULT<RunActionResponse> API_HANDLER_SCH::handleRunAction( const HANDLER_CONTEXT<RunAction>& aCtx )
+{
+    TOOL_MANAGER* mgr = toolManager();
+
+    if( m_frame )
+    {
+        if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+            return tl::unexpected( *busy );
+    }
+    else
+    {
+        // Headless (no editor frame): only immediate actions are safe to run.  An interactive
+        // (AF_ACTIVATE) tool would activate and then block waiting for canvas input the API can't
+        // supply, wedging the server -- so reject those, but let one-shot actions through against
+        // the headless context's tool manager.
+        const TOOL_ACTION* action =
+                mgr ? mgr->GetActionManager()->FindAction( aCtx.Request.action() ) : nullptr;
+
+        if( !action )
+        {
+            RunActionResponse response;
+            response.set_status( RunActionStatus::RAS_INVALID );
+            return response;
+        }
+
+        if( action->IsActivation() )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_UNIMPLEMENTED );
+            e.set_error_message( "RunAction: interactive actions require an open editor frame" );
+            return tl::unexpected( e );
+        }
+    }
+
+    RunActionResponse response;
+
+    if( mgr->RunAction( aCtx.Request.action(), true ) )
+        response.set_status( RunActionStatus::RAS_OK );
+    else
+        response.set_status( RunActionStatus::RAS_INVALID );
+
+    return response;
+}
+
+
+HANDLER_RESULT<SelectionResponse> API_HANDLER_SCH::handleGetSelection(
+        const HANDLER_CONTEXT<GetSelection>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "GetSelection" ) )
+        return tl::unexpected( *headless );
+
+    if( !validateItemHeaderDocument( aCtx.Request.header() ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    std::set<KICAD_T> filter;
+
+    for( KICAD_T type : parseRequestedItemTypes( aCtx.Request.types() ) )
+        filter.insert( type );
+
+    TOOL_MANAGER* mgr = toolManager();
+    SCH_SELECTION_TOOL* selectionTool = mgr->GetTool<SCH_SELECTION_TOOL>();
+
+    SelectionResponse response;
+
+    for( EDA_ITEM* item : selectionTool->GetSelection() )
+    {
+        if( filter.empty() || filter.contains( item->Type() ) )
+            item->Serialize( *response.add_items() );
+    }
+
+    return response;
+}
+
+
+HANDLER_RESULT<google::protobuf::Empty> API_HANDLER_SCH::handleClearSelection(
+        const HANDLER_CONTEXT<ClearSelection>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "ClearSelection" ) )
+        return tl::unexpected( *headless );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    if( !validateItemHeaderDocument( aCtx.Request.header() ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    TOOL_MANAGER* mgr = toolManager();
+    mgr->RunAction( ACTIONS::selectionClear );
+    m_frame->Refresh();
+
+    return google::protobuf::Empty();
+}
+
+
+HANDLER_RESULT<SelectionResponse> API_HANDLER_SCH::handleAddToSelection(
+        const HANDLER_CONTEXT<AddToSelection>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "AddToSelection" ) )
+        return tl::unexpected( *headless );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    if( !validateItemHeaderDocument( aCtx.Request.header() ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    TOOL_MANAGER* mgr = toolManager();
+    SCH_SELECTION_TOOL* selectionTool = mgr->GetTool<SCH_SELECTION_TOOL>();
+
+    EDA_ITEMS toAdd;
+
+    for( const types::KIID& id : aCtx.Request.items() )
+    {
+        if( std::optional<SCH_ITEM*> item = getItemById( KIID( id.value() ) ) )
+            toAdd.emplace_back( *item );
+    }
+
+    selectionTool->AddItemsToSel( &toAdd );
+    m_frame->Refresh();
+
+    SelectionResponse response;
+
+    for( EDA_ITEM* item : selectionTool->GetSelection() )
+        item->Serialize( *response.add_items() );
+
+    return response;
+}
+
+
+HANDLER_RESULT<SelectionResponse> API_HANDLER_SCH::handleRemoveFromSelection(
+        const HANDLER_CONTEXT<RemoveFromSelection>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "RemoveFromSelection" ) )
+        return tl::unexpected( *headless );
+
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    if( !validateItemHeaderDocument( aCtx.Request.header() ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNHANDLED );
+        return tl::unexpected( e );
+    }
+
+    TOOL_MANAGER* mgr = toolManager();
+    SCH_SELECTION_TOOL* selectionTool = mgr->GetTool<SCH_SELECTION_TOOL>();
+
+    EDA_ITEMS toRemove;
+
+    for( const types::KIID& id : aCtx.Request.items() )
+    {
+        if( std::optional<SCH_ITEM*> item = getItemById( KIID( id.value() ) ) )
+            toRemove.emplace_back( *item );
+    }
+
+    selectionTool->RemoveItemsFromSel( &toRemove );
+    m_frame->Refresh();
+
+    SelectionResponse response;
+
+    for( EDA_ITEM* item : selectionTool->GetSelection() )
+        item->Serialize( *response.add_items() );
+
+    return response;
+}
+
+
+HANDLER_RESULT<CreateItemsResponse> API_HANDLER_SCH::handleParseAndCreateItemsFromString(
+        const HANDLER_CONTEXT<ParseAndCreateItemsFromString>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.document() );
+
+    if( !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    CreateItemsResponse response;
     return response;
 }
 
