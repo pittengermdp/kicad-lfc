@@ -35,6 +35,10 @@
 #include <rc_json_schema.h>
 #include <units_provider.h>
 #include <base_units.h>
+#include <libraries/symbol_library_adapter.h>
+#include <project_sch.h>
+#include <lib_symbol.h>
+#include <lib_id.h>
 #include <kiway.h>
 #include <sch_field.h>
 #include <sch_group.h>
@@ -147,6 +151,7 @@ API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
     registerHandler<kiapi::schematic::commands::RunSchematicErc,
                     kiapi::schematic::commands::RunSchematicErcResponse>(
             &API_HANDLER_SCH::handleRunSchematicErc );
+    registerHandler<PlaceSymbol, PlaceSymbolResponse>( &API_HANDLER_SCH::handlePlaceSymbol );
     registerHandler<GetSchematicHierarchy, SchematicHierarchyResponse>( &API_HANDLER_SCH::handleGetSchematicHierarchy );
     registerHandler<GetPageSettings, types::PageSettings>( &API_HANDLER_SCH::handleGetPageSettings );
     registerHandler<SetPageSettings, types::PageSettings>( &API_HANDLER_SCH::handleSetPageSettings );
@@ -1351,6 +1356,80 @@ HANDLER_RESULT<kiapi::schematic::commands::RunSchematicErcResponse> API_HANDLER_
     }
 
     response.set_total_violations( static_cast<int32_t>( response.violations_size() ) );
+
+    return response;
+}
+
+
+HANDLER_RESULT<kiapi::schematic::types::PlaceSymbolResponse> API_HANDLER_SCH::handlePlaceSymbol(
+        const HANDLER_CONTEXT<kiapi::schematic::types::PlaceSymbol>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    SCHEMATIC* sch = schematic();
+
+    LIB_ID libId;
+    libId.SetLibNickname( wxString::FromUTF8( aCtx.Request.lib_id().library_nickname() ) );
+    libId.SetLibItemName( wxString::FromUTF8( aCtx.Request.lib_id().entry_name() ) );
+
+    if( !libId.IsValid() )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( "PlaceSymbol requires a valid lib_id (library_nickname + entry_name)" );
+        return tl::unexpected( e );
+    }
+
+    SYMBOL_LIBRARY_ADAPTER* adapter = PROJECT_SCH::SymbolLibAdapter( &sch->Project() );
+    adapter->AsyncLoad();
+    adapter->BlockUntilLoaded();
+
+    LIB_SYMBOL* libSymbol = adapter->LoadSymbol( libId );
+
+    if( !libSymbol )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( fmt::format( "Symbol not found in library: {}",
+                                          libId.Format().c_str() ) );
+        return tl::unexpected( e );
+    }
+
+    SCH_SHEET_LIST hierarchy = sch->Hierarchy();
+    SCH_SHEET_PATH targetSheet = m_context->GetCurrentSheet().value_or( *hierarchy.begin() );
+
+    if( aCtx.Request.document().has_sheet_path() )
+    {
+        KIID_PATH kp = UnpackSheetPath( aCtx.Request.document().sheet_path() );
+
+        if( std::optional<SCH_SHEET_PATH> path = hierarchy.GetSheetPathByKIIDPath( kp ) )
+            targetSheet = *path;
+    }
+
+    SCH_SYMBOL* symbol = new SCH_SYMBOL( *libSymbol, libId, &targetSheet, 1 );
+
+    symbol->SetPosition( UnpackVector2( aCtx.Request.position(), schIUScale ) );
+
+    if( !aCtx.Request.reference().empty() )
+        symbol->SetRef( &targetSheet, wxString::FromUTF8( aCtx.Request.reference() ) );
+
+    COMMIT* commit = getCurrentCommit( aCtx.ClientName );
+    commit->Add( symbol, targetSheet.LastScreen() );
+    commit->Push( wxS( "API placed symbol" ) );
+
+    kiapi::schematic::types::PlaceSymbolResponse response;
+    kiapi::schematic::types::SchematicSymbolInstance placed;
+
+    if( !PackSymbol( &placed, symbol, targetSheet ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( "Failed to serialize the placed symbol" );
+        return tl::unexpected( e );
+    }
+
+    response.mutable_placed_symbol()->CopyFrom( placed );
 
     return response;
 }

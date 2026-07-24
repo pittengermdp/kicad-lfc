@@ -132,6 +132,9 @@ private:
     HANDLER_RESULT<kiapi::schematic::commands::RunSchematicErcResponse>
     handleRunSchematicErc( const HANDLER_CONTEXT<kiapi::schematic::commands::RunSchematicErc>& aCtx );
 
+    HANDLER_RESULT<kiapi::schematic::types::PlaceSymbolResponse>
+    handlePlaceSymbol( const HANDLER_CONTEXT<kiapi::schematic::types::PlaceSymbol>& aCtx );
+
     HANDLER_RESULT<kiapi::schematic::types::SchematicHierarchyResponse>
     handleGetSchematicHierarchy( const HANDLER_CONTEXT<kiapi::schematic::types::GetSchematicHierarchy>& aCtx );
 
