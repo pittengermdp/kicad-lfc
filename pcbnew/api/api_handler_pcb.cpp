@@ -48,6 +48,10 @@
 #include <pcb_marker.h>
 #include <kiway.h>
 #include <drc/drc_item.h>
+#include <drc/drc_engine.h>
+#include <rc_json_schema.h>
+#include <units_provider.h>
+#include <base_units.h>
 #include <jobs/job_export_pcb_3d.h>
 #include <jobs/job_export_pcb_dxf.h>
 #include <jobs/job_export_pcb_drill.h>
@@ -132,6 +136,7 @@ API_HANDLER_PCB::API_HANDLER_PCB( std::shared_ptr<PCB_CONTEXT> aContext, PCB_EDI
             &API_HANDLER_PCB::handleSetBoardEditorAppearanceSettings );
     registerHandler<InjectDrcError, InjectDrcErrorResponse>(
             &API_HANDLER_PCB::handleInjectDrcError );
+    registerHandler<RunPcbDrc, RunPcbDrcResponse>( &API_HANDLER_PCB::handleRunPcbDrc );
 
     registerHandler<RunBoardJobExport3D, types::RunJobResponse>(
             &API_HANDLER_PCB::handleRunBoardJobExport3D );
@@ -1790,6 +1795,91 @@ HANDLER_RESULT<InjectDrcErrorResponse> API_HANDLER_PCB::handleInjectDrcError(
 
     InjectDrcErrorResponse response;
     response.mutable_marker()->set_value( marker->GetUUID().AsStdString() );
+
+    return response;
+}
+
+
+HANDLER_RESULT<RunPcbDrcResponse> API_HANDLER_PCB::handleRunPcbDrc( const HANDLER_CONTEXT<RunPcbDrc>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.document() );
+
+    if( !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    BOARD*                  brd = board();
+    BOARD_DESIGN_SETTINGS&  bds = brd->GetDesignSettings();
+    std::shared_ptr<DRC_ENGINE> drcEngine = bds.m_DRCEngine;
+
+    UNITS_PROVIDER unitsProvider( pcbIUScale, EDA_UNITS::MM );
+
+    std::map<KIID, EDA_ITEM*> itemMap;
+    brd->FillItemMap( itemMap );
+
+    // Read-only structured check: collect violations without ever committing PCB_MARKERs to the
+    // board (no undo-history side effects), unlike the report-writing job (JOB_PCB_DRC), which
+    // does commit markers.
+    std::vector<std::pair<std::shared_ptr<DRC_ITEM>, SEVERITY>> collected;
+
+    drcEngine->SetDrawingSheet( nullptr );
+    drcEngine->SetViolationHandler(
+            [&]( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos, int aLayer,
+                 const std::function<void( PCB_MARKER* )>& aPathGenerator )
+            {
+                SEVERITY severity = bds.GetSeverity( aItem->GetErrorCode() );
+                collected.emplace_back( aItem, severity );
+            } );
+
+    drcEngine->RunTests( EDA_UNITS::MM, false, false );
+    drcEngine->ClearViolationHandler();
+
+    RunPcbDrcResponse response;
+
+    for( const auto& [item, severity] : collected )
+    {
+        if( !aCtx.Request.test_filter().empty() )
+        {
+            bool matched = false;
+
+            for( const auto& filter : aCtx.Request.test_filter() )
+            {
+                if( item->GetSettingsKey() == wxString::FromUTF8( filter ) )
+                {
+                    matched = true;
+                    break;
+                }
+            }
+
+            if( !matched )
+                continue;
+        }
+
+        RC_JSON::VIOLATION jsonViolation;
+        item->GetJsonViolation( jsonViolation, &unitsProvider, severity, itemMap );
+
+        DrcViolation* violation = response.add_violations();
+        violation->set_type( jsonViolation.type.ToUTF8() );
+        violation->set_description( jsonViolation.description.ToUTF8() );
+        violation->set_severity( ToProtoEnum<SEVERITY, types::RuleSeverity>( severity ) );
+        violation->set_excluded( jsonViolation.excluded );
+        violation->set_comment( jsonViolation.comment.ToUTF8() );
+
+        for( const RC_JSON::AFFECTED_ITEM& jsonItem : jsonViolation.items )
+        {
+            DrcAffectedItem* affected = violation->add_items();
+            affected->set_uuid( jsonItem.uuid.ToUTF8() );
+            affected->set_description( jsonItem.description.ToUTF8() );
+            affected->mutable_position()->set_x_nm(
+                    static_cast<int64_t>( jsonItem.pos.x * pcbIUScale.IU_PER_MM ) );
+            affected->mutable_position()->set_y_nm(
+                    static_cast<int64_t>( jsonItem.pos.y * pcbIUScale.IU_PER_MM ) );
+        }
+    }
+
+    response.set_total_violations( static_cast<int32_t>( response.violations_size() ) );
 
     return response;
 }

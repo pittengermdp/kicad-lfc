@@ -414,6 +414,60 @@ message InjectDrcErrorResponse
   kiapi.common.types.KIID marker = 1;
 }
 
+// A board item involved in a DRC violation.
+message DrcAffectedItem
+{
+  // KiCad UUID of the involved board item.
+  string uuid = 1;
+
+  // Human-readable description of the item (e.g. "Pad U1-1", "Track Net/POWER").
+  string description = 2;
+
+  // Position in nanometres.
+  kiapi.common.types.Vector2 position = 3;
+}
+
+// A single DRC violation with structured data.
+message DrcViolation
+{
+  // Settings key identifying the violation type (e.g. "clearance", "track_width").
+  string type = 1;
+
+  // Human-readable description of this specific violation instance.
+  string description = 2;
+
+  // Severity level.
+  kiapi.common.types.RuleSeverity severity = 3;
+
+  // Board items involved in this violation (up to 4 from RC_ITEM::m_ids).
+  repeated DrcAffectedItem items = 4;
+
+  // Whether this violation is currently excluded.
+  bool excluded = 5;
+
+  // Optional comment from the rule/exclusion.
+  string comment = 6;
+}
+
+// Runs DRC on the active board and returns structured violation results inline.
+message RunPcbDrc
+{
+  // Which board document to run DRC on.
+  kiapi.common.types.DocumentSpecifier document = 1;
+
+  // Optional: only run tests matching these pattern strings (empty = all tests).
+  repeated string test_filter = 2;
+}
+
+message RunPcbDrcResponse
+{
+  // Total number of violations found (may be truncated if error limits were hit).
+  int32 total_violations = 1;
+
+  // The structured violation results.
+  repeated DrcViolation violations = 2;
+}
+
 // PCB editor commands
 
 // returns BoardLayers

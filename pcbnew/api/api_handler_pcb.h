@@ -139,6 +139,8 @@ private:
     HANDLER_RESULT<types::RunJobResponse> handleRunBoardJobDrc(
             const HANDLER_CONTEXT<RunBoardJobDrc>& aCtx );
 
+    HANDLER_RESULT<RunPcbDrcResponse> handleRunPcbDrc( const HANDLER_CONTEXT<RunPcbDrc>& aCtx );
+
     HANDLER_RESULT<types::RunJobResponse> handleRunBoardJobExportGencad(
             const HANDLER_CONTEXT<RunBoardJobExportGencad>& aCtx );
 

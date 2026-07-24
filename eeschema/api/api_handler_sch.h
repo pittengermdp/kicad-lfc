@@ -27,6 +27,7 @@
 #include <api/common/commands/project_commands.pb.h>
 #include <google/protobuf/empty.pb.h>
 #include <api/schematic/schematic_commands.pb.h>
+#include <api/schematic/schematic_erc.pb.h>
 #include <api/schematic/schematic_jobs.pb.h>
 #include <kiid.h>
 
@@ -127,6 +128,9 @@ private:
 
     HANDLER_RESULT<types::RunJobResponse>
     handleRunSchematicJobErc( const HANDLER_CONTEXT<kiapi::schematic::jobs::RunSchematicJobErc>& aCtx );
+
+    HANDLER_RESULT<kiapi::schematic::commands::RunSchematicErcResponse>
+    handleRunSchematicErc( const HANDLER_CONTEXT<kiapi::schematic::commands::RunSchematicErc>& aCtx );
 
     HANDLER_RESULT<kiapi::schematic::types::SchematicHierarchyResponse>
     handleGetSchematicHierarchy( const HANDLER_CONTEXT<kiapi::schematic::types::GetSchematicHierarchy>& aCtx );

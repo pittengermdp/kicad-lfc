@@ -29,6 +29,12 @@
 #include <jobs/job_export_sch_netlist.h>
 #include <jobs/job_export_sch_plot.h>
 #include <jobs/job_sch_erc.h>
+#include <erc/erc.h>
+#include <erc/erc_item.h>
+#include <erc/erc_settings.h>
+#include <rc_json_schema.h>
+#include <units_provider.h>
+#include <base_units.h>
 #include <kiway.h>
 #include <sch_field.h>
 #include <sch_group.h>
@@ -138,6 +144,9 @@ API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
             &API_HANDLER_SCH::handleRunSchematicJobExportBOM );
     registerHandler<RunSchematicJobErc, types::RunJobResponse>(
             &API_HANDLER_SCH::handleRunSchematicJobErc );
+    registerHandler<kiapi::schematic::commands::RunSchematicErc,
+                    kiapi::schematic::commands::RunSchematicErcResponse>(
+            &API_HANDLER_SCH::handleRunSchematicErc );
     registerHandler<GetSchematicHierarchy, SchematicHierarchyResponse>( &API_HANDLER_SCH::handleGetSchematicHierarchy );
     registerHandler<GetPageSettings, types::PageSettings>( &API_HANDLER_SCH::handleGetPageSettings );
     registerHandler<SetPageSettings, types::PageSettings>( &API_HANDLER_SCH::handleSetPageSettings );
@@ -1252,6 +1261,98 @@ HANDLER_RESULT<types::RunJobResponse> API_HANDLER_SCH::handleRunSchematicJobErc(
     ercJob.m_exitCodeViolations = false;
 
     return ExecuteSchematicJob( m_context->GetKiway(), ercJob );
+}
+
+
+HANDLER_RESULT<kiapi::schematic::commands::RunSchematicErcResponse> API_HANDLER_SCH::handleRunSchematicErc(
+        const HANDLER_CONTEXT<kiapi::schematic::commands::RunSchematicErc>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.document() );
+
+    if( !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    SCHEMATIC* sch = schematic();
+
+    UNITS_PROVIDER unitsProvider( pcbIUScale, EDA_UNITS::MM );
+
+    std::map<KIID, EDA_ITEM*> itemMap;
+    SCH_SHEET_LIST             sheetList = sch->Hierarchy();
+    sheetList.FillItemMap( itemMap );
+
+    ERC_TESTER ercTester( sch );
+    ercTester.RunTests( nullptr, nullptr, m_context->GetKiway()->KiFACE( KIWAY::FACE_CVPCB ),
+                        &sch->Project(), nullptr );
+
+    ERC_SETTINGS& settings = sch->ErcSettings();
+    SHEETLIST_ERC_ITEMS_PROVIDER markersProvider( sch );
+    markersProvider.SetSeverities( -1 ); // all severities
+
+    kiapi::schematic::commands::RunSchematicErcResponse response;
+
+    for( int i = 0; i < markersProvider.GetCount(); ++i )
+    {
+        const std::shared_ptr<RC_ITEM>& rcItem = markersProvider.GetItem( i );
+        ERC_ITEM* item = dynamic_cast<ERC_ITEM*>( rcItem.get() );
+
+        if( !item )
+            continue;
+
+        if( !aCtx.Request.test_filter().empty() )
+        {
+            bool matched = false;
+
+            for( const auto& filter : aCtx.Request.test_filter() )
+            {
+                if( item->GetSettingsKey() == wxString::FromUTF8( filter ) )
+                {
+                    matched = true;
+                    break;
+                }
+            }
+
+            if( !matched )
+                continue;
+        }
+
+        SEVERITY severity = item->GetParent() ? item->GetParent()->GetSeverity()
+                                               : settings.GetSeverity( item->GetErrorCode() );
+
+        if( severity == RPT_SEVERITY_EXCLUSION )
+            severity = settings.GetSeverity( item->GetErrorCode() );
+
+        RC_JSON::VIOLATION jsonViolation;
+        item->GetJsonViolation( jsonViolation, &unitsProvider, severity, itemMap );
+
+        kiapi::schematic::commands::ErcViolation* violation = response.add_violations();
+        violation->set_type( jsonViolation.type.ToUTF8() );
+        violation->set_description( jsonViolation.description.ToUTF8() );
+        violation->set_severity( ToProtoEnum<SEVERITY, types::RuleSeverity>( severity ) );
+        violation->set_excluded( jsonViolation.excluded );
+        violation->set_comment( jsonViolation.comment.ToUTF8() );
+
+        for( const RC_JSON::AFFECTED_ITEM& jsonItem : jsonViolation.items )
+        {
+            kiapi::schematic::commands::ErcAffectedItem* affected = violation->add_items();
+            affected->set_uuid( jsonItem.uuid.ToUTF8() );
+            affected->set_description( jsonItem.description.ToUTF8() );
+            affected->mutable_position()->set_x_nm(
+                    static_cast<int64_t>( jsonItem.pos.x * pcbIUScale.IU_PER_MM ) );
+            affected->mutable_position()->set_y_nm(
+                    static_cast<int64_t>( jsonItem.pos.y * pcbIUScale.IU_PER_MM ) );
+        }
+
+        if( item->MainItemHasSheetPath() )
+            PackSheetPath( *violation->mutable_items( 0 )->mutable_sheet_path(),
+                           item->GetMainItemSheetPath().Path() );
+    }
+
+    response.set_total_violations( static_cast<int32_t>( response.violations_size() ) );
+
+    return response;
 }
 
 

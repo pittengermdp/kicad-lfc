@@ -1,0 +1,81 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright (C) 2024 KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+syntax = "proto3";
+
+package kiapi.schematic.commands;
+
+import "common/types/base_types.proto";
+
+// A schematic item involved in an ERC violation.
+message ErcAffectedItem
+{
+  // KiCad UUID of the involved schematic item.
+  string uuid = 1;
+
+  // Human-readable description of the item (e.g. "Pin U1-1", "Net/POWER").
+  string description = 2;
+
+  // Position in nanometres (user-coordinates).
+  kiapi.common.types.Vector2 position = 3;
+
+  // Sheet path where this item resides (for hierarchical schematics).
+  kiapi.common.types.SheetPath sheet_path = 4;
+}
+
+// A single ERC violation with structured data.
+message ErcViolation
+{
+  // Settings key identifying the violation type (e.g. "pin_not_driven", "similar_labels").
+  string type = 1;
+
+  // Human-readable description of this specific violation instance.
+  string description = 2;
+
+  // Severity level.
+  kiapi.common.types.RuleSeverity severity = 3;
+
+  // Schematic items involved in this violation.
+  repeated ErcAffectedItem items = 4;
+
+  // Whether this violation is currently excluded.
+  bool excluded = 5;
+
+  // Optional comment from the rule/exclusion.
+  string comment = 6;
+}
+
+// Runs ERC on the active schematic and returns structured violation results inline.
+message RunSchematicErc
+{
+  // Which schematic document to run ERC on.
+  kiapi.common.types.DocumentSpecifier document = 1;
+
+  // Optional: only run tests matching these pattern strings (empty = all tests).
+  repeated string test_filter = 2;
+}
+
+message RunSchematicErcResponse
+{
+  // Total number of violations found.
+  int32 total_violations = 1;
+
+  // The structured violation results, grouped by sheet.
+  repeated ErcViolation violations = 2;
+}
