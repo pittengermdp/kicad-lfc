@@ -97,6 +97,7 @@ setup_qa_env( qa_api )
 set( QA_API_ESCHEMA_SRCS
     test_api_module_eeschema.cpp
     test_api_handler_symbol.cpp
+    test_api_handler_sch.cpp
     )
 
 add_executable( qa_api_eeschema
@@ -110,6 +111,7 @@ add_dependencies( qa_api_eeschema eeschema )
 target_link_libraries( qa_api_eeschema
     kiapi
     qa_utils
+    qa_schematic_utils
     ${NNG_LIBRARY}
     eeschema_kiface_objects
     common
@@ -125,6 +127,7 @@ target_include_directories( qa_api_eeschema PRIVATE
     ${CMAKE_SOURCE_DIR}/common
     ${CMAKE_SOURCE_DIR}/qa/mocks/include
     ${CMAKE_SOURCE_DIR}/eeschema
+    ${CMAKE_SOURCE_DIR}/qa
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${NNG_INCLUDE_DIR}
     $<TARGET_PROPERTY:magic_enum,INTERFACE_INCLUDE_DIRECTORIES>
