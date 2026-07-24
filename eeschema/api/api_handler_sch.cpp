@@ -1520,9 +1520,18 @@ HANDLER_RESULT<kiapi::schematic::commands::RunSchematicErcResponse> API_HANDLER_
     SCH_SHEET_LIST             sheetList = sch->Hierarchy();
     sheetList.FillItemMap( itemMap );
 
+    // ERC_TESTER::TestPinMap() already tolerates a null KIFACE* (it just skips the
+    // footprint-pad cross-check), but KIWAY::KiFACE() does not tolerate a null `this` --
+    // GetKiway() legitimately returns nullptr for a HEADLESS_SCH_CONTEXT constructed without a
+    // KIWAY (its aKiway parameter defaults to nullptr), so dereferencing it unconditionally
+    // crashes rather than gracefully degrading to "no CvPcb-linked pad checks available".
+    KIFACE* cvPcbFace = nullptr;
+
+    if( KIWAY* kiway = m_context->GetKiway() )
+        cvPcbFace = kiway->KiFACE( KIWAY::FACE_CVPCB );
+
     ERC_TESTER ercTester( sch );
-    ercTester.RunTests( nullptr, nullptr, m_context->GetKiway()->KiFACE( KIWAY::FACE_CVPCB ),
-                        &sch->Project(), nullptr );
+    ercTester.RunTests( nullptr, nullptr, cvPcbFace, &sch->Project(), nullptr );
 
     ERC_SETTINGS& settings = sch->ErcSettings();
     SHEETLIST_ERC_ITEMS_PROVIDER markersProvider( sch );
