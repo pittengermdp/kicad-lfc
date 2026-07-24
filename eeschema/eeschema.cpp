@@ -22,9 +22,11 @@
 #include <algorithm>
 
 #include <api/api_handler_sch.h>
+#include <api/api_handler_symbol.h>
 #include <api/api_server.h>
 #include <api/api_utils.h>
 #include <api/headless_sch_context.h>
+#include <api/headless_symbol_context.h>
 #include <core/json_serializers.h>
 #include <pgm_base.h>
 #include <kiface_base.h>
@@ -51,6 +53,7 @@
 #include <dialogs/panel_design_block_lib_table.h>
 #include <dialogs/panel_sym_lib_table.h>
 #include <kiway.h>
+#include <lib_id.h>
 #include <project_sch.h>
 #include <richio.h>
 #include <settings/settings_manager.h>
@@ -462,6 +465,16 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
                                  KICAD_API_SERVER* aServer,
                                  wxString* aError ) override;
 
+    bool HandleApiOpenSymbol( const wxString& aProjectPath, const wxString& aLibId,
+                              KICAD_API_SERVER* aServer, wxString* aError ) override;
+
+    // Mirrors pcbnew.cpp's handleOpenFootprint(). Unlike HandleApiOpenDocument(), which takes a
+    // single whole-project path, this takes a LIB_ID so it can target a single library symbol.
+    // Reached over IPC via HandleApiOpenSymbol() (the KIFACE_BASE override above), which the
+    // OpenDocument RPC dispatches to for DOCTYPE_SYMBOL (see command_api_server.cpp).
+    bool handleOpenSymbol( const wxString& aProjectPath, const wxString& aLibIdStr,
+                           KICAD_API_SERVER* aServer, wxString* aError );
+
     void PreloadLibraries( KIWAY* aKiway ) override;
     void CancelPreload( bool aBlock = true ) override;
     void ProjectChanged() override;
@@ -479,6 +492,8 @@ private:
     SCHEMATIC*                                m_openSchematic = nullptr;
     std::shared_ptr<HEADLESS_SCH_CONTEXT>     m_openContext;
     std::unique_ptr<API_HANDLER_SCH>          m_openHandler;
+    std::shared_ptr<HEADLESS_SYMBOL_CONTEXT>  m_openSymbolContext;
+    std::unique_ptr<API_HANDLER_SYMBOL>       m_openSymbolHandler;
 
 } kiface( "eeschema", KIWAY::FACE_SCH );
 
@@ -884,6 +899,16 @@ void IFACE::closeCurrentDocument( KICAD_API_SERVER* aServer )
     // The jobs handler caches the last-loaded schematic. Clear it so the next job
     // uses the schematic from the newly opened document rather than a stale copy.
     m_jobHandler->ClearCachedSchematic();
+
+    if( m_openSymbolHandler )
+    {
+        if( aServer )
+            aServer->DeregisterHandler( m_openSymbolHandler.get() );
+
+        m_openSymbolHandler.reset();
+    }
+
+    m_openSymbolContext.reset();
 }
 
 
@@ -974,12 +999,100 @@ bool IFACE::HandleApiOpenDocument( const wxString& aPath, KICAD_API_SERVER* aSer
 }
 
 
+bool IFACE::handleOpenSymbol( const wxString& aProjectPath, const wxString& aLibIdStr,
+                              KICAD_API_SERVER* aServer, wxString* aError )
+{
+    LIB_ID symbolId;
+
+    if( symbolId.Parse( aLibIdStr ) >= 0 )
+    {
+        if( aError )
+            *aError = wxString::Format( wxS( "Invalid symbol LIB_ID: %s" ), aLibIdStr );
+
+        return false;
+    }
+
+    wxFileName projectPath( aProjectPath );
+    projectPath.MakeAbsolute();
+
+    SETTINGS_MANAGER& settingsManager = Pgm().GetSettingsManager();
+
+    if( !settingsManager.LoadProject( projectPath.GetFullPath(), true ) )
+    {
+        wxLogTrace( traceApi, "Warning: no project file found for %s", aProjectPath );
+    }
+
+    PROJECT* project = settingsManager.GetProject( projectPath.GetFullPath() );
+
+    if( !project )
+    {
+        if( aError )
+            *aError = wxString::Format( wxS( "Error loading project for %s" ), aProjectPath );
+
+        return false;
+    }
+
+    std::shared_ptr<HEADLESS_SYMBOL_CONTEXT> newContext;
+
+    try
+    {
+        SYMBOL_LIBRARY_ADAPTER* adapter = PROJECT_SCH::SymbolLibAdapter( project );
+        adapter->AsyncLoad();
+        adapter->BlockUntilLoaded();
+
+        // SYMBOL_LIBRARY_ADAPTER::LoadSymbol() returns a non-owning pointer into the adapter's
+        // own cache (unlike FOOTPRINT_LIBRARY_ADAPTER::LoadFootprintWithOptionalNickname(),
+        // which is caller-owning). Flatten() produces an owned, standalone copy -- the same
+        // call SYMBOL_EDIT_FRAME::LoadSymbolFromSchematic() makes.
+        LIB_SYMBOL* cached = adapter->LoadSymbol( symbolId );
+
+        if( !cached )
+        {
+            if( aError )
+                *aError = wxString::Format( wxS( "Symbol not found: %s" ), aLibIdStr );
+
+            return false;
+        }
+
+        std::unique_ptr<LIB_SYMBOL> symbol = cached->Flatten();
+
+        newContext = std::make_shared<HEADLESS_SYMBOL_CONTEXT>(
+                std::move( symbol ), symbolId, project,
+                GetAppSettings<SYMBOL_EDITOR_SETTINGS>( "symbol_editor" ), m_kiway );
+    }
+    catch( ... )
+    {
+        if( aError )
+            *aError = wxString::Format( wxS( "Failed to load symbol: %s" ), aLibIdStr );
+
+        return false;
+    }
+
+    closeCurrentDocument( aServer );
+    m_openSymbolContext = std::move( newContext );
+
+    m_openSymbolHandler = std::make_unique<API_HANDLER_SYMBOL>( m_openSymbolContext, nullptr );
+    aServer->RegisterHandler( m_openSymbolHandler.get() );
+
+    return true;
+}
+
+
+bool IFACE::HandleApiOpenSymbol( const wxString& aProjectPath, const wxString& aLibId,
+                                 KICAD_API_SERVER* aServer, wxString* aError )
+{
+    wxCHECK( aServer, false );
+
+    return handleOpenSymbol( aProjectPath, aLibId, aServer, aError );
+}
+
+
 bool IFACE::HandleApiCloseDocument( const wxString& aSchFileName, KICAD_API_SERVER* aServer,
                                     wxString* aError )
 {
     wxCHECK( aServer, false );
 
-    if( !m_openContext )
+    if( !m_openContext && !m_openSymbolContext )
     {
         if( aError )
             *aError = wxS( "No document is currently open" );

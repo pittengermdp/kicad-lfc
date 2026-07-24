@@ -591,6 +591,9 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
                                  KICAD_API_SERVER* aServer,
                                  wxString* aError ) override;
 
+    bool HandleApiOpenFootprint( const wxString& aProjectPath, const wxString& aLibId,
+                                 KICAD_API_SERVER* aServer, wxString* aError ) override;
+
     bool handleOpenPcb( const wxString& aPath, KICAD_API_SERVER* aServer, wxString* aError );
 
     bool handleOpenFootprint( const wxString& aProjectPath, const wxString& aLibIdStr, KICAD_API_SERVER* aServer,
@@ -882,6 +885,15 @@ bool IFACE::HandleApiOpenDocument( const wxString& aPath, KICAD_API_SERVER* aSer
     }
 
     return handleOpenPcb( aPath, aServer, aError );
+}
+
+
+bool IFACE::HandleApiOpenFootprint( const wxString& aProjectPath, const wxString& aLibId,
+                                    KICAD_API_SERVER* aServer, wxString* aError )
+{
+    wxCHECK( aServer, false );
+
+    return handleOpenFootprint( aProjectPath, aLibId, aServer, aError );
 }
 
 

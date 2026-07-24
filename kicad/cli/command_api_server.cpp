@@ -86,6 +86,7 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
         case types::DOCTYPE_SCHEMATIC:  return KIWAY::FACE_SCH;
         case types::DOCTYPE_PCB:        return KIWAY::FACE_PCB;
         case types::DOCTYPE_FOOTPRINT: return KIWAY::FACE_PCB;
+        case types::DOCTYPE_SYMBOL:     return KIWAY::FACE_SCH;
         default:                        return KIWAY::KIWAY_FACE_COUNT;
         }
     };
@@ -127,11 +128,12 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
         types::DocumentType requestType = aRequest.type();
 
         if( requestType != types::DOCTYPE_PCB && requestType != types::DOCTYPE_SCHEMATIC
-            && requestType != types::DOCTYPE_PROJECT && requestType != types::DOCTYPE_FOOTPRINT )
+            && requestType != types::DOCTYPE_PROJECT && requestType != types::DOCTYPE_FOOTPRINT
+            && requestType != types::DOCTYPE_SYMBOL )
         {
             ApiResponseStatus e;
             e.set_status( ApiStatusCode::AS_UNIMPLEMENTED );
-            e.set_error_message( "Only PCB, schematic, footprint, and project document types are supported" );
+            e.set_error_message( "Only PCB, schematic, symbol, footprint, and project document types are supported" );
             return tl::unexpected( e );
         }
 
@@ -171,7 +173,51 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
         projectPath.MakeAbsolute();
         openPath = projectPath.GetFullPath();
 
-        if( !aKiway.ProcessApiOpenDocument( face, openPath, server.get(), &error ) )
+        bool opened;
+
+        if( requestType == types::DOCTYPE_SYMBOL )
+        {
+            // A symbol open needs the LIB_ID (nickname:entry_name) that names the library entry,
+            // in addition to the project path that resolves the nickname. path alone (used for
+            // whole-document opens) can't name a single symbol.
+            if( !aRequest.has_lib_id() )
+            {
+                ApiResponseStatus e;
+                e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+                e.set_error_message( "Opening a symbol requires lib_id (library_nickname + entry_name)" );
+                return tl::unexpected( e );
+            }
+
+            wxString libId = wxString::FromUTF8( aRequest.lib_id().library_nickname() )
+                             + wxT( ":" )
+                             + wxString::FromUTF8( aRequest.lib_id().entry_name() );
+
+            opened = aKiway.ProcessApiOpenSymbol( face, openPath, libId, server.get(), &error );
+        }
+        else if( requestType == types::DOCTYPE_FOOTPRINT )
+        {
+            // A footprint open needs the LIB_ID (nickname:entry_name), same as a symbol, plus the
+            // project path that resolves the nickname via the footprint-library table.
+            if( !aRequest.has_lib_id() )
+            {
+                ApiResponseStatus e;
+                e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+                e.set_error_message( "Opening a footprint requires lib_id (library_nickname + entry_name)" );
+                return tl::unexpected( e );
+            }
+
+            wxString libId = wxString::FromUTF8( aRequest.lib_id().library_nickname() )
+                             + wxT( ":" )
+                             + wxString::FromUTF8( aRequest.lib_id().entry_name() );
+
+            opened = aKiway.ProcessApiOpenFootprint( face, openPath, libId, server.get(), &error );
+        }
+        else
+        {
+            opened = aKiway.ProcessApiOpenDocument( face, openPath, server.get(), &error );
+        }
+
+        if( !opened )
         {
             ApiResponseStatus e;
             e.set_status( ApiStatusCode::AS_BAD_REQUEST );
@@ -198,6 +244,14 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
         else if( openDocumentType == types::DOCTYPE_SCHEMATIC )
         {
             // TODO(JE) stateful sheet path handling?
+        }
+        else if( openDocumentType == types::DOCTYPE_SYMBOL )
+        {
+            doc->mutable_lib_id()->CopyFrom( aRequest.lib_id() );
+        }
+        else if( openDocumentType == types::DOCTYPE_FOOTPRINT )
+        {
+            doc->mutable_lib_id()->CopyFrom( aRequest.lib_id() );
         }
 
         doc->mutable_project()->set_name( project.GetProjectName().ToUTF8() );

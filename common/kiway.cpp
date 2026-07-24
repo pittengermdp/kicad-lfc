@@ -776,6 +776,42 @@ bool KIWAY::ProcessApiOpenDocument( KIWAY::FACE_T aFace, const wxString& aPath, 
 }
 
 
+bool KIWAY::ProcessApiOpenSymbol( KIWAY::FACE_T aFace, const wxString& aProjectPath,
+                                  const wxString& aLibId, KICAD_API_SERVER* aServer,
+                                  wxString* aError )
+{
+    KIFACE* kiface = KiFACE( aFace );
+
+    if( !kiface )
+    {
+        if( aError )
+            *aError = wxS( "Failed to load requested face" );
+
+        return false;
+    }
+
+    return kiface->HandleApiOpenSymbol( aProjectPath, aLibId, aServer, aError );
+}
+
+
+bool KIWAY::ProcessApiOpenFootprint( KIWAY::FACE_T aFace, const wxString& aProjectPath,
+                                     const wxString& aLibId, KICAD_API_SERVER* aServer,
+                                     wxString* aError )
+{
+    KIFACE* kiface = KiFACE( aFace );
+
+    if( !kiface )
+    {
+        if( aError )
+            *aError = wxS( "Failed to load requested face" );
+
+        return false;
+    }
+
+    return kiface->HandleApiOpenFootprint( aProjectPath, aLibId, aServer, aError );
+}
+
+
 bool KIWAY::ProcessApiCloseDocument( KIWAY::FACE_T aFace, const wxString& aPath, KICAD_API_SERVER* aServer,
                                      wxString* aError )
 {

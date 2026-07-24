@@ -498,12 +498,23 @@ void SCH_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
 }
 
 
+LIB_SYMBOL* SCH_COMMIT::getCurrentLibSymbol() const
+{
+    // In the GUI the symbol being edited comes from the SYMBOL_EDIT_FRAME; headless (driven over
+    // the IPC API) there is no frame, so fall back to the symbol the caller provided.
+    if( m_toolMgr->GetToolHolder() )
+        return static_cast<SYMBOL_EDIT_FRAME*>( m_toolMgr->GetToolHolder() )->GetCurSymbol();
+
+    return m_headlessLibSymbol;
+}
+
+
 EDA_ITEM* SCH_COMMIT::undoLevelItem( EDA_ITEM* aItem ) const
 {
     EDA_ITEM* parent = aItem->GetParent();
 
     if( m_isLibEditor )
-        return static_cast<SYMBOL_EDIT_FRAME*>( m_toolMgr->GetToolHolder() )->GetCurSymbol();
+        return getCurrentLibSymbol();
 
     if( parent && parent->IsType( { SCH_SYMBOL_T, SCH_TABLE_T, SCH_SHEET_T, SCH_LABEL_LOCATE_ANY_T } ) )
         return parent;
@@ -516,9 +527,11 @@ EDA_ITEM* SCH_COMMIT::makeImage( EDA_ITEM* aItem ) const
 {
     if( m_isLibEditor )
     {
-        SYMBOL_EDIT_FRAME* frame = static_cast<SYMBOL_EDIT_FRAME*>( m_toolMgr->GetToolHolder() );
-        LIB_SYMBOL*        symbol = frame->GetCurSymbol();
+        LIB_SYMBOL*        symbol = getCurrentLibSymbol();
         std::vector<KIID>  selected;
+
+        if( !symbol )
+            return aItem->Clone();
 
         // Cloning will clear the selected flags, but we want to keep them.
         for( const SCH_ITEM& item : symbol->GetDrawItems() )

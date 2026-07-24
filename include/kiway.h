@@ -277,6 +277,41 @@ struct KIFACE
     virtual void CancelPreload( bool aBlock = true ) {}
 
     virtual void ProjectChanged() {}
+
+    /**
+     * Like HandleApiOpenDocument(), but for a single library entry (symbol) rather than a
+     * whole-project document: aProjectPath supplies the project whose symbol-library table
+     * resolves aLibId (a "nickname:entry_name" LIB_ID string). Only the eeschema face implements
+     * this today; every other face falls through to this "not implemented" default.
+     *
+     * NOTE: kept LAST in KIFACE deliberately. KIFACE is a dlopen'd cross-module vtable (the
+     * .kiface plugins load at runtime), so new virtuals must be appended at the end -- inserting
+     * one mid-struct shifts every later slot and breaks binary compatibility whenever libkicommon
+     * and a .kiface are built at different revisions. Append only.
+     */
+    virtual bool HandleApiOpenSymbol( const wxString& aProjectPath, const wxString& aLibId,
+                                      KICAD_API_SERVER* aServer, wxString* aError )
+    {
+        if( aError )
+            *aError = wxS( "OpenSymbol is not implemented for this face" );
+
+        return false;
+    }
+
+    /**
+     * Like HandleApiOpenSymbol(), but for a footprint library entry: aProjectPath supplies the
+     * project whose footprint-library table resolves aLibId. Only the pcbnew face implements this;
+     * every other face falls through to this "not implemented" default. Appended at the end of
+     * KIFACE for the same dlopen ABI reason noted on HandleApiOpenSymbol above -- append only.
+     */
+    virtual bool HandleApiOpenFootprint( const wxString& aProjectPath, const wxString& aLibId,
+                                         KICAD_API_SERVER* aServer, wxString* aError )
+    {
+        if( aError )
+            *aError = wxS( "OpenFootprint is not implemented for this face" );
+
+        return false;
+    }
 };
 
 
@@ -477,6 +512,14 @@ public:
     bool ProcessApiOpenDocument( KIWAY::FACE_T aFace, const wxString& aPath,
                                  KICAD_API_SERVER* aServer,
                                  wxString* aError = nullptr );
+
+    bool ProcessApiOpenSymbol( KIWAY::FACE_T aFace, const wxString& aProjectPath,
+                               const wxString& aLibId, KICAD_API_SERVER* aServer,
+                               wxString* aError = nullptr );
+
+    bool ProcessApiOpenFootprint( KIWAY::FACE_T aFace, const wxString& aProjectPath,
+                                  const wxString& aLibId, KICAD_API_SERVER* aServer,
+                                  wxString* aError = nullptr );
 
     bool ProcessApiCloseDocument( KIWAY::FACE_T aFace, const wxString& aPath,
                                   KICAD_API_SERVER* aServer,

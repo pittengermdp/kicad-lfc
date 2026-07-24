@@ -29,6 +29,7 @@ class SCH_EDIT_FRAME;
 class SCH_BASE_FRAME;
 class EDA_DRAW_FRAME;
 class TOOL_BASE;
+class LIB_SYMBOL;
 
 template<class T>
 class SCH_TOOL_BASE;
@@ -46,6 +47,25 @@ public:
 
     virtual ~SCH_COMMIT();
 
+    /**
+     * Provide the LIB_SYMBOL being edited when this commit runs without a SYMBOL_EDIT_FRAME
+     * (i.e. headless, driven over the IPC API). In the GUI the current symbol comes from the
+     * frame; headless there is no frame, so callers set it here. Non-owning.
+     *
+     * The constructors that take a TOOL_MANAGER* alone (no frame) derive m_isLibEditor from
+     * the tool holder, which is null headless, so it defaults to false. Providing a non-null
+     * headless symbol here means this commit is editing a LIB_SYMBOL, so it also switches the
+     * commit into lib-editor mode (the same mode a SYMBOL_EDIT_FRAME-bound commit gets
+     * automatically).
+     */
+    void SetHeadlessLibSymbol( LIB_SYMBOL* aSymbol )
+    {
+        m_headlessLibSymbol = aSymbol;
+
+        if( aSymbol )
+            m_isLibEditor = true;
+    }
+
     virtual void Push( const wxString& aMessage = wxT( "A commit" ), int aCommitFlags = 0 ) override;
 
     virtual void Revert() override;
@@ -59,6 +79,9 @@ private:
 
     EDA_ITEM* makeImage( EDA_ITEM* aItem ) const override;
 
+    /// Current lib symbol from the SYMBOL_EDIT_FRAME, or the headless symbol when frameless.
+    LIB_SYMBOL* getCurrentLibSymbol() const;
+
     void pushLibEdit(  const wxString& aMessage, int aCommitFlags );
     void pushSchEdit(  const wxString& aMessage, int aCommitFlags );
 
@@ -67,4 +90,5 @@ private:
 private:
     TOOL_MANAGER*  m_toolMgr;
     bool           m_isLibEditor;
+    LIB_SYMBOL*    m_headlessLibSymbol = nullptr;  ///< non-owning; used when there is no frame
 };

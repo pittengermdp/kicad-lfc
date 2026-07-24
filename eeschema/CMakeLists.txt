@@ -494,9 +494,12 @@ set( EESCHEMA_SRCS
     api/api_sch_enums.cpp
     api/api_sch_utils.cpp
     api/api_handler_sch.cpp
+    api/api_handler_symbol.cpp
     api/headless_sch_context.cpp
+    api/headless_symbol_context.cpp
     api/sch_api_save.cpp
     api/sch_context.cpp
+    api/symbol_context.cpp
 
     libraries/legacy_symbol_library.cpp
     libraries/symbol_library_adapter.cpp

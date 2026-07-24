@@ -87,6 +87,10 @@ message OpenDocument
   kiapi.common.types.DocumentType type = 1;
 
   string path = 2;
+
+  // When type == DT_SYMBOL, names the library symbol to open (library_nickname + entry_name).
+  // path still supplies the project whose symbol-library table resolves the nickname.
+  kiapi.common.types.LibraryIdentifier lib_id = 3;
 }
 
 

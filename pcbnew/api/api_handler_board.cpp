@@ -36,6 +36,8 @@
 #include <pcb_track.h>
 #include <layer_ids.h>
 #include <project.h>
+#include <tool/action_manager.h>
+#include <tool/tool_action.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_actions.h>
 #include <tools/pcb_selection_tool.h>
@@ -446,15 +448,41 @@ std::vector<KICAD_T> API_HANDLER_BOARD::parseRequestedItemTypes(
 HANDLER_RESULT<RunActionResponse> API_HANDLER_BOARD::handleRunAction(
         const HANDLER_CONTEXT<RunAction>& aCtx )
 {
-    if( std::optional<ApiResponseStatus> headless = checkForHeadless( "RunAction" ) )
-        return tl::unexpected( *headless );
+    TOOL_MANAGER* mgr = toolManager();
 
-    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
-        return tl::unexpected( *busy );
+    if( m_frame )
+    {
+        if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+            return tl::unexpected( *busy );
+    }
+    else
+    {
+        // Headless (no editor frame): only immediate actions are safe to run.  An interactive
+        // (AF_ACTIVATE) tool would activate and then block waiting for canvas input the API can't
+        // supply, wedging the server -- so reject those, but let one-shot actions through against
+        // the headless context's tool manager.
+        const TOOL_ACTION* action =
+                mgr ? mgr->GetActionManager()->FindAction( aCtx.Request.action() ) : nullptr;
+
+        if( !action )
+        {
+            RunActionResponse response;
+            response.set_status( RunActionStatus::RAS_INVALID );
+            return response;
+        }
+
+        if( action->IsActivation() )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_UNIMPLEMENTED );
+            e.set_error_message( "RunAction: interactive actions require an open editor frame" );
+            return tl::unexpected( e );
+        }
+    }
 
     RunActionResponse response;
 
-    if( toolManager()->RunAction( aCtx.Request.action(), true ) )
+    if( mgr->RunAction( aCtx.Request.action(), true ) )
         response.set_status( RunActionStatus::RAS_OK );
     else
         response.set_status( RunActionStatus::RAS_INVALID );
