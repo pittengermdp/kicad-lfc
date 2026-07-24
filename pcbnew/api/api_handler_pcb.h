@@ -136,6 +136,9 @@ private:
     HANDLER_RESULT<types::RunJobResponse> handleRunBoardJobExportPosition(
             const HANDLER_CONTEXT<RunBoardJobExportPosition>& aCtx );
 
+    HANDLER_RESULT<types::RunJobResponse> handleRunBoardJobDrc(
+            const HANDLER_CONTEXT<RunBoardJobDrc>& aCtx );
+
     HANDLER_RESULT<types::RunJobResponse> handleRunBoardJobExportGencad(
             const HANDLER_CONTEXT<RunBoardJobExportGencad>& aCtx );
 

@@ -28,6 +28,7 @@
 #include <jobs/job_export_sch_bom.h>
 #include <jobs/job_export_sch_netlist.h>
 #include <jobs/job_export_sch_plot.h>
+#include <jobs/job_sch_erc.h>
 #include <kiway.h>
 #include <sch_field.h>
 #include <sch_group.h>
@@ -135,6 +136,8 @@ API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
             &API_HANDLER_SCH::handleRunSchematicJobExportNetlist );
     registerHandler<RunSchematicJobExportBOM, types::RunJobResponse>(
             &API_HANDLER_SCH::handleRunSchematicJobExportBOM );
+    registerHandler<RunSchematicJobErc, types::RunJobResponse>(
+            &API_HANDLER_SCH::handleRunSchematicJobErc );
     registerHandler<GetSchematicHierarchy, SchematicHierarchyResponse>( &API_HANDLER_SCH::handleGetSchematicHierarchy );
     registerHandler<GetPageSettings, types::PageSettings>( &API_HANDLER_SCH::handleGetPageSettings );
     registerHandler<SetPageSettings, types::PageSettings>( &API_HANDLER_SCH::handleSetPageSettings );
@@ -1224,6 +1227,31 @@ HANDLER_RESULT<types::RunJobResponse> API_HANDLER_SCH::handleRunSchematicJobExpo
         bomJob.m_variantNames.emplace_back( wxString::FromUTF8( aCtx.Request.variant_name() ) );
 
     return ExecuteSchematicJob( m_context->GetKiway(), bomJob );
+}
+
+
+HANDLER_RESULT<types::RunJobResponse> API_HANDLER_SCH::handleRunSchematicJobErc(
+        const HANDLER_CONTEXT<kiapi::schematic::jobs::RunSchematicJobErc>& aCtx )
+{
+    if( std::optional<ApiResponseStatus> busy = checkForBusy() )
+        return tl::unexpected( *busy );
+
+    HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.job_settings().document() );
+
+    if( !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    JOB_SCH_ERC ercJob;
+    ercJob.m_filename = m_context->GetCurrentFileName();
+
+    if( !aCtx.Request.job_settings().output_path().empty() )
+        ercJob.SetConfiguredOutputPath( wxString::FromUTF8( aCtx.Request.job_settings().output_path() ) );
+
+    // API/IPC callers want the report regardless of violation count -- see the matching
+    // comment on the DRC handler (api_handler_pcb.cpp).
+    ercJob.m_exitCodeViolations = false;
+
+    return ExecuteSchematicJob( m_context->GetKiway(), ercJob );
 }
 
 

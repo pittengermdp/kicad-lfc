@@ -441,6 +441,17 @@ message RunBoardJobExportPosition
     string variant = 14;
 }
 
+// Runs Design Rules Check (DRC) on a board and writes a report.  Returns RunJobResponse.
+message RunBoardJobDrc
+{
+    kiapi.common.types.RunJobSettings job_settings = 1;
+
+    // Optional: only run tests matching these pattern strings (empty = all tests). Not yet
+    // applied to this report-based job (DRC_ENGINE::RunTests has no filter parameter) -- use
+    // RunPcbDrc (board/board_commands.proto) for filtered, structured results.
+    repeated string test_filter = 2;
+}
+
 // Exports a board to Gencad format.  Returns RunJobResponse.
 message RunBoardJobExportGencad
 {

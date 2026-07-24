@@ -125,6 +125,9 @@ private:
     HANDLER_RESULT<types::RunJobResponse>
     handleRunSchematicJobExportBOM( const HANDLER_CONTEXT<kiapi::schematic::jobs::RunSchematicJobExportBOM>& aCtx );
 
+    HANDLER_RESULT<types::RunJobResponse>
+    handleRunSchematicJobErc( const HANDLER_CONTEXT<kiapi::schematic::jobs::RunSchematicJobErc>& aCtx );
+
     HANDLER_RESULT<kiapi::schematic::types::SchematicHierarchyResponse>
     handleGetSchematicHierarchy( const HANDLER_CONTEXT<kiapi::schematic::types::GetSchematicHierarchy>& aCtx );
 

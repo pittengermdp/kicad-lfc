@@ -113,6 +113,17 @@ message RunSchematicJobExportNetlist
 	string variant_name = 3;
 }
 
+// Runs Electrical Rules Check (ERC) on a schematic and writes a report.  Returns RunJobResponse.
+message RunSchematicJobErc
+{
+	kiapi.common.types.RunJobSettings job_settings = 1;
+
+	// Optional: only run tests matching these pattern strings (empty = all tests). Not yet
+	// applied to this report-based job -- use RunSchematicErc (schematic/schematic_commands.proto)
+	// for filtered, structured results.
+	repeated string test_filter = 2;
+}
+
 message BOMFormatSettings
 {
 	// If supplied, will apply a preset to the other format settings.  Built-in values 'CSV', 'TSV',
