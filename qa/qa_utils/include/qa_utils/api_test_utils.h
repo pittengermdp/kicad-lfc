@@ -82,11 +82,29 @@ void testEnums( bool aPartiallyMapped = false )
 
             if( aPartiallyMapped )
             {
+                // wxCHECK_MSG's "unhandled case" fallback is meant to signal an intentionally
+                // unmapped KiCad value by invoking the assert handler, which the QA harness turns
+                // into a WX_ASSERT_ERROR throw. That signal only exists when wx assertions are
+                // compiled in (wxDEBUG_LEVEL > 0); this target builds with wxDEBUG_LEVEL=0 (see
+                // the Release build's -DwxDEBUG_LEVEL=0), which makes wxCHECK_MSG's condition
+                // check a silent no-op that just returns the fallback value -- no exception is
+                // ever thrown here, in this build, regardless of the KiCad<->Proto mapping code.
+                // So both outcomes -- a thrown WX_ASSERT_ERROR (debug builds) or a returned
+                // zero/"unknown" ProtoEnum value (this release build) -- mean the same thing:
+                // this KiCad value is intentionally not mapped to the API. Treat them identically.
+                bool unmapped = false;
+
                 try
                 {
                     result = ToProtoEnum<KiCadEnum, ProtoEnum>( value );
+                    unmapped = ( result == static_cast<ProtoEnum>( 0 ) );
                 }
                 catch( KI_TEST::WX_ASSERT_ERROR )
+                {
+                    unmapped = true;
+                }
+
+                if( unmapped )
                 {
                     // If it wasn't mapped from KiCad to Proto, it shouldn't be mapped the other way
                     BOOST_REQUIRE_MESSAGE( !protoToKiCadSeen.right.count( value ),
