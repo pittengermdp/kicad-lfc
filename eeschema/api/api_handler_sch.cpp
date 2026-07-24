@@ -1676,8 +1676,16 @@ HANDLER_RESULT<kiapi::schematic::commands::RunSchematicSimResponse> API_HANDLER_
 
     if( ngspice->LoadNetlist( netlistFormatter.GetString() ) && ngspice->Run() )
     {
-        while( ngspice->IsRunning() )
+        // bg_run starts the simulation on a background thread; IsRunning() can still read false
+        // for a brief window right after Run() returns, before that thread has set its running
+        // flag. A do-while (always wait at least once before checking) avoids mistaking "hasn't
+        // started yet" for "already finished" -- see test_netlist_exporter_spice.h's identical
+        // do-while for the same reason.
+        do
+        {
             wxMilliSleep( 20 );
+            wxYield();
+        } while( ngspice->IsRunning() );
 
         ran = true;
     }
