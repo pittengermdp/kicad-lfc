@@ -56,7 +56,18 @@ void SetDefaults( COPLANAR& aCalc )
 BOOST_AUTO_TEST_SUITE( CoplanarCalculations )
 
 
-// Ungrounded CPW on FR-4.  Pinned to the implementation output at 1 GHz with ±2 % tolerance.
+// Ungrounded CPW on FR-4 at 1 GHz.
+//
+// The expected value is derived externally, not snapshotted from this implementation: the
+// Ghione-Naldi 1984 air-backed formulas plus the Gupta thickness correction and Gevorgian
+// dispersion were evaluated with an independent complete-elliptic-integral routine, and
+// cross-checked against Hilberg's closed form for K(k)/K(k') (which evaluates no elliptic
+// integral at all).  All routes give 70.738851 ohm.
+//
+// This case previously pinned 72.30, which was the output of a K(k) call that was actually
+// being evaluated as K(m = k) instead of K(m = k^2) -- see the ELLIPTIC_MODULUS /
+// ELLIPTIC_PARAMETER split in transline_calculation_base.h.  The tolerance is 0.5 % rather
+// than 2 % so that a convention regression (a 2.2 % error here) cannot slip through.
 BOOST_AUTO_TEST_CASE( UngroundedImpedance )
 {
     COPLANAR calc;
@@ -69,8 +80,32 @@ BOOST_AUTO_TEST_CASE( UngroundedImpedance )
     BOOST_TEST( Z0 > 40.0 );
     BOOST_TEST( Z0 < 90.0 );
 
-    // Pinned value from the conformal-mapping solution at f = 1 GHz.  Tolerance 2 %.
-    BOOST_TEST( Z0 == 72.30, boost::test_tools::tolerance( 0.02 ) );
+    BOOST_TEST( Z0 == 70.7389, boost::test_tools::tolerance( 0.005 ) );
+}
+
+
+// Conductor-backed CPW on a 0.25 mm substrate at 1 GHz.  Companion anchor to
+// UngroundedImpedance: it is the only case that exercises the Ghione-Naldi 1983 lower-common-
+// plane branch (k3 = tanh(pi/4 * W/H) / tanh(pi/4 * (W + 2S)/H)), which the rest of the suite
+// only ever checks relatively.
+//
+// Derived the same way as the ungrounded anchor and by the same three independent routes:
+// 47.797542 ohm.  k3 = 0.918982 here, well up the steep part of K, so a modulus/parameter
+// confusion shows up strongly (it moves this case by 2.6 % in the opposite direction to the
+// ungrounded one).
+BOOST_AUTO_TEST_CASE( ConductorBackedImpedance )
+{
+    COPLANAR calc;
+    SetDefaults( calc );
+    calc.SetParameter( TCP::H, 0.25 * TC::UNIT_MM );
+    calc.SetParameter( TCP::CPW_BACKMETAL, 1.0 );
+
+    calc.Analyse();
+
+    const double Z0 = calc.GetAnalysisResults()[TCP::Z0].first;
+    BOOST_TEST( std::isfinite( Z0 ) );
+
+    BOOST_TEST( Z0 == 47.7975, boost::test_tools::tolerance( 0.005 ) );
 }
 
 

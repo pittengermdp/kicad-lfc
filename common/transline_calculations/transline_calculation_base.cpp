@@ -335,10 +335,19 @@ TRANSLINE_CALCULATION_BASE::ApplySoldermaskCorrection( double aEpsEffUncoated, d
 }
 
 
-std::pair<double, double> TRANSLINE_CALCULATION_BASE::EllipticIntegral( const double arg )
+std::pair<double, double> TRANSLINE_CALCULATION_BASE::EllipticIntegral( const ELLIPTIC_MODULUS aModulus )
+{
+    // K and E are even in the modulus, so squaring also normalises a negative k.
+    return EllipticIntegral( ELLIPTIC_PARAMETER( aModulus.k * aModulus.k ) );
+}
+
+
+std::pair<double, double> TRANSLINE_CALCULATION_BASE::EllipticIntegral( const ELLIPTIC_PARAMETER aParameter )
 {
     static constexpr double NR_EPSI = 2.2204460492503131e-16;
     int                     iMax = 16;
+
+    const double arg = aParameter.m;
 
     double k = 0.0, e = 0.0;
 

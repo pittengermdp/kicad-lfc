@@ -387,9 +387,11 @@ void COUPLED_STRIPLINE::calcZeroThicknessCoupledImpedances( const double h, cons
     const double k_e_p = std::sqrt( 1 - std::pow( k_e, 2 ) );
     const double k_o_p = std::sqrt( 1 - std::pow( k_o, 2 ) );
     Z0_e_w_h_0_s_h = ( TC::ZF0 / ( 4.0 * std::sqrt( er ) ) )
-                     * ( EllipticIntegral( k_e_p ).first / EllipticIntegral( k_e ).first );
+                     * ( EllipticIntegral( ELLIPTIC_MODULUS( k_e_p ) ).first
+                         / EllipticIntegral( ELLIPTIC_MODULUS( k_e ) ).first );
     Z0_o_w_h_0_s_h = ( TC::ZF0 / ( 4.0 * std::sqrt( er ) ) )
-                     * ( EllipticIntegral( k_o_p ).first / EllipticIntegral( k_o ).first );
+                     * ( EllipticIntegral( ELLIPTIC_MODULUS( k_o_p ) ).first
+                         / EllipticIntegral( ELLIPTIC_MODULUS( k_o ) ).first );
 }
 
 
@@ -499,7 +501,8 @@ void COUPLED_STRIPLINE::calcSingleStripImpedances()
     const double k = sech( M_PI * w / ( 2.0 * h ) );
     const double k_p = tanh( M_PI * w / ( 2.0 * h ) );
     Z0_w_h_0 =
-            ( TC::ZF0 / ( 4.0 * std::sqrt( er ) ) ) * ( EllipticIntegral( k ).first / EllipticIntegral( k_p ).first );
+            ( TC::ZF0 / ( 4.0 * std::sqrt( er ) ) )
+            * ( EllipticIntegral( ELLIPTIC_MODULUS( k ) ).first / EllipticIntegral( ELLIPTIC_MODULUS( k_p ) ).first );
 }
 
 

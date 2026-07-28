@@ -92,8 +92,8 @@ void COPLANAR::Analyse()
     // Suitable for Nonreciprocal Gyromagnetic Device Applications", IEEE Trans. MTT
     // 17(12):1087-1090, Dec. 1969.
     const double k1 = W / ( W + S + S );
-    const double kk1 = EllipticIntegral( k1 ).first;
-    const double kpk1 = EllipticIntegral( std::sqrt( 1.0 - k1 * k1 ) ).first;
+    const double kk1 = EllipticIntegral( ELLIPTIC_MODULUS( k1 ) ).first;
+    const double kpk1 = EllipticIntegral( ELLIPTIC_MODULUS( std::sqrt( 1.0 - k1 * k1 ) ) ).first;
     const double q1 = kk1 / kpk1;
 
     double q3 = 0.0;
@@ -105,7 +105,8 @@ void COPLANAR::Analyse()
     {
         const double k3 = std::tanh( ( M_PI / 4.0 ) * ( W / H ) )
                           / std::tanh( ( M_PI / 4.0 ) * ( W + S + S ) / H );
-        q3 = EllipticIntegral( k3 ).first / EllipticIntegral( std::sqrt( 1.0 - k3 * k3 ) ).first;
+        q3 = EllipticIntegral( ELLIPTIC_MODULUS( k3 ) ).first
+             / EllipticIntegral( ELLIPTIC_MODULUS( std::sqrt( 1.0 - k3 * k3 ) ) ).first;
         qz = 1.0 / ( q1 + q3 );
         er0 = 1.0 + q3 * qz * ( epsr - 1.0 );
         zl_factor = TC::ZF0 / 2.0 * qz;
@@ -114,7 +115,8 @@ void COPLANAR::Analyse()
     {
         const double k2 = std::sinh( ( M_PI / 4.0 ) * ( W / H ) )
                           / std::sinh( ( M_PI / 4.0 ) * ( W + S + S ) / H );
-        const double q2 = EllipticIntegral( k2 ).first / EllipticIntegral( std::sqrt( 1.0 - k2 * k2 ) ).first;
+        const double q2 = EllipticIntegral( ELLIPTIC_MODULUS( k2 ) ).first
+                          / EllipticIntegral( ELLIPTIC_MODULUS( std::sqrt( 1.0 - k2 * k2 ) ) ).first;
         er0 = 1.0 + ( epsr - 1.0 ) / 2.0 * q2 / q1;
         zl_factor = TC::ZF0 / 4.0 / q1;
     }
@@ -128,7 +130,8 @@ void COPLANAR::Analyse()
         const double se = S - d;
         const double We = W + d;
         const double ke = We / ( We + se + se );
-        const double qe = EllipticIntegral( ke ).first / EllipticIntegral( std::sqrt( 1.0 - ke * ke ) ).first;
+        const double qe = EllipticIntegral( ELLIPTIC_MODULUS( ke ) ).first
+                          / EllipticIntegral( ELLIPTIC_MODULUS( std::sqrt( 1.0 - ke * ke ) ) ).first;
 
         if( backMetal )
         {

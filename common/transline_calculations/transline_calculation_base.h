@@ -138,6 +138,45 @@ enum class TRANSLINE_STATUS
 
 
 /**
+ * The modulus \f$ k \f$ of a complete elliptic integral.
+ *
+ * This is the convention used by Boost (\c ellint_1), GSL, Abramowitz and Stegun 17.3, and by
+ * essentially all of the transmission-line literature, where the complementary integral is
+ * \f$ K(k') \f$ with \f$ k'^2 = 1 - k^2 \f$.  Requires \f$ |k| \le 1 \f$.
+ *
+ * The constructor is explicit, and there is no overload of EllipticIntegral() taking a bare
+ * double, so a caller cannot silently supply one convention where the other is expected.
+ */
+struct ELLIPTIC_MODULUS
+{
+    explicit ELLIPTIC_MODULUS( double aK ) :
+            k( aK )
+    {
+    }
+
+    double k;
+};
+
+
+/**
+ * The parameter \f$ m = k^2 \f$ of a complete elliptic integral.
+ *
+ * This is the convention used by SciPy (\c scipy.special.ellipk), mpmath and Mathematica.
+ * Unlike the modulus, \f$ m \f$ may be negative, in which case the imaginary-modulus
+ * transformation \f$ K(m) = K\left(\frac{m}{m-1}\right) / \sqrt{1-m} \f$ applies.
+ */
+struct ELLIPTIC_PARAMETER
+{
+    explicit ELLIPTIC_PARAMETER( double aM ) :
+            m( aM )
+    {
+    }
+
+    double m;
+};
+
+
+/**
 * The base class for all transmission line calculations.
 * This is used by the PCB calculator, and by delay profiles
 */
@@ -315,12 +354,30 @@ protected:
     static double UnitPropagationDelay( double aEpsilonEff );
 
     /**
-     * Computes the complete elliptic integral of first kind K() and the second kind E() using the
-     * arithmetic-geometric mean algorithm (AGM) by Abramowitz and Stegun.
+     * Computes the complete elliptic integrals of the first kind K() and the second kind E() for
+     * the parameter \f$ m = k^2 \f$, using the arithmetic-geometric mean algorithm (AGM) by
+     * Abramowitz and Stegun.
+     *
+     * The AGM is seeded with \f$ a_0 = 1,\ b_0 = \sqrt{1-m},\ c_0 = \sqrt{m} \f$, which is the
+     * series for \f$ K(m) \f$, not \f$ K(k) \f$.  Take care: most transmission-line formulae are
+     * written in terms of the modulus, so EllipticIntegral( ELLIPTIC_MODULUS ) is usually what
+     * is wanted.
      *
      * @returns std::pair<K, E> where K = first kind integral, E = second kind integral
      */
-    static std::pair<double, double> EllipticIntegral( double arg );
+    static std::pair<double, double> EllipticIntegral( ELLIPTIC_PARAMETER aParameter );
+
+    /**
+     * Computes the complete elliptic integrals of the first kind K() and the second kind E() for
+     * the modulus \f$ k \f$, by evaluating the parameter-convention overload at \f$ m = k^2 \f$.
+     *
+     * This is the convention in which the conformal-mapping transmission-line formulae are
+     * published, so the complementary integral of a ratio \f$ K(k) / K(k') \f$ is obtained by
+     * passing ELLIPTIC_MODULUS( sqrt( 1 - k * k ) ).
+     *
+     * @returns std::pair<K, E> where K = first kind integral, E = second kind integral
+     */
+    static std::pair<double, double> EllipticIntegral( ELLIPTIC_MODULUS aModulus );
 
     /// Calculates cosh of the given argument
     static double coth( const double x ) { return ( std::exp( 2.0 * x ) + 1.0 ) / ( std::exp( 2.0 * x ) - 1.0 ); }
