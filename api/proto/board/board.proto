@@ -99,6 +99,12 @@ message BoardStackupLayer
   // The name of the layer shown in the KiCad GUI, which may be a default value like "F.Cu" or may
   // have been customized by the user.  This field does not apply to dielectric layers.
   string user_name = 8;
+
+  // For a dielectric layer, which kind of dielectric it is: "core" or "prepreg".  This is not
+  // cosmetic -- it describes the lamination.  A 6-layer board built as prepreg/core/prepreg/core/
+  // prepreg is two cores bonded by three prepregs; the same thicknesses labelled the other way
+  // round describe a stack the fabricator cannot build the same way.  Empty for non-dielectrics.
+  string type_name = 9;
 }
 
 message BoardStackup

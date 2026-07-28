@@ -478,6 +478,9 @@ void BOARD_STACKUP::Serialize( google::protobuf::Any& aContainer ) const
         layer->set_type(
                 ToProtoEnum<BOARD_STACKUP_ITEM_TYPE, BoardStackupLayerType>( item->GetType() ) );
 
+        if( item->GetType() == BS_ITEM_TYPE_DIELECTRIC )
+            layer->set_type_name( item->GetTypeName().ToUTF8() );
+
         switch( item->GetType() )
         {
         case BS_ITEM_TYPE_COPPER:
@@ -489,7 +492,13 @@ void BOARD_STACKUP::Serialize( google::protobuf::Any& aContainer ) const
 
         case BS_ITEM_TYPE_DIELECTRIC:
         {
-            BoardStackupDielectricLayer* dielectric = layer->mutable_dielectric()->New();
+            // mutable_dielectric() already creates and attaches the field.  Calling New() on the
+            // result asks that message for a fresh, unattached instance of its own type, so every
+            // sublayer below used to be written into an orphan that was dropped on the next
+            // iteration -- leaving the layer with a dielectric present but empty.  Nobody caught
+            // it because there was no way to write a stackup back, so nothing ever round-tripped
+            // one and compared.
+            BoardStackupDielectricLayer* dielectric = layer->mutable_dielectric();
 
             for( int i = 0; i < item->GetSublayersCount(); ++i )
             {
@@ -514,8 +523,82 @@ void BOARD_STACKUP::Serialize( google::protobuf::Any& aContainer ) const
 
 bool BOARD_STACKUP::Deserialize( const google::protobuf::Any& aContainer )
 {
-    // Read-only for now
-    return false;
+    using namespace kiapi::board;
+    BoardStackup stackup;
+
+    if( !aContainer.UnpackTo( &stackup ) )
+        return false;
+
+    // This updates the properties of the layers already in the stackup -- thicknesses, dielectric
+    // constants, loss tangents, material names.  It deliberately does not add or remove layers.
+    //
+    // The message can describe a different set of layers than the board has, and honouring that
+    // would mean deleting whatever sits on the layers that went away: destructive, not undoable
+    // through this path, and a different feature from "tell the fabricator what to build the
+    // dielectrics to".  So a mismatch is refused rather than partly obeyed.
+    if( stackup.layers_size() != GetCount() )
+        return false;
+
+    // Validate the whole message before applying any of it.  A half-updated stackup is worse than
+    // an unchanged one: it still looks like a stackup, and nothing downstream can tell that the
+    // dielectric heights below layer N belong to a build nobody asked for.
+    for( int ii = 0; ii < GetCount(); ++ii )
+    {
+        const BoardStackupLayer& msg = stackup.layers( ii );
+        const BOARD_STACKUP_ITEM* item = m_list[ii];
+
+        if( FromProtoEnum<BOARD_STACKUP_ITEM_TYPE>( msg.type() ) != item->GetType() )
+            return false;
+
+        if( FromProtoEnum<PCB_LAYER_ID>( msg.layer() ) != item->GetBrdLayerId() )
+            return false;
+
+        if( item->GetType() == BS_ITEM_TYPE_DIELECTRIC
+            && msg.dielectric().layer_size() != item->GetSublayersCount() )
+        {
+            return false;
+        }
+    }
+
+    for( int ii = 0; ii < GetCount(); ++ii )
+    {
+        const BoardStackupLayer& msg = stackup.layers( ii );
+        BOARD_STACKUP_ITEM* item = m_list[ii];
+
+        if( item->GetType() != BS_ITEM_TYPE_DIELECTRIC )
+        {
+            if( msg.has_thickness() )
+                item->SetThickness( static_cast<int>( msg.thickness().value_nm() ) );
+
+            continue;
+        }
+
+        // core or prepreg. The thicknesses alone do not say which, and getting it backwards
+        // describes a lamination the fabricator would build differently.
+        if( !msg.type_name().empty() )
+            item->SetTypeName( From_UTF8( msg.type_name().c_str() ) );
+
+        // A dielectric's own thickness is the sum of its sublayers, which are set below; writing
+        // the message's top-level thickness here as well would double-count it.
+        for( int sub = 0; sub < msg.dielectric().layer_size(); ++sub )
+        {
+            const BoardStackupDielectricProperties& props = msg.dielectric().layer( sub );
+
+            if( props.has_thickness() )
+                item->SetThickness( static_cast<int>( props.thickness().value_nm() ), sub );
+
+            if( props.epsilon_r() > 0.0 )
+                item->SetEpsilonR( props.epsilon_r(), sub );
+
+            if( props.loss_tangent() >= 0.0 )
+                item->SetLossTangent( props.loss_tangent(), sub );
+
+            if( !props.material_name().empty() )
+                item->SetMaterial( From_UTF8( props.material_name().c_str() ), sub );
+        }
+    }
+
+    return true;
 }
 
 

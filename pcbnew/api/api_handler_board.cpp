@@ -69,6 +69,8 @@ API_HANDLER_BOARD::API_HANDLER_BOARD( std::shared_ptr<BOARD_CONTEXT> aContext,
             &API_HANDLER_BOARD::handleRemoveFromSelection );
 
     registerHandler<GetBoardStackup, BoardStackupResponse>( &API_HANDLER_BOARD::handleGetStackup );
+    registerHandler<UpdateBoardStackup, BoardStackupResponse>(
+            &API_HANDLER_BOARD::handleUpdateStackup );
     registerHandler<GetBoardEnabledLayers, BoardEnabledLayersResponse>(
         &API_HANDLER_BOARD::handleGetBoardEnabledLayers );
     registerHandler<GetGraphicsDefaults, GraphicsDefaultsResponse>(
@@ -422,6 +424,12 @@ HANDLER_RESULT<ItemRequestStatus> API_HANDLER_BOARD::handleCreateUpdateItemsInte
                                                 : _( "Modified items via API" ) );
     }
 
+    // Items on the board just changed, so every run-time cache keyed off the board timestamp --
+    // footprint bounding boxes and hulls, the courtyard index, and the rest -- now describes a
+    // board that no longer exists.  IncrementTimeStamp() is the documented way to retire them
+    // (see BOARD::GetFootprintCourtyardIndex).  Without it a client that moves a footprint and
+    // then asks for its bounding box gets an answer computed before the move.
+    board->IncrementTimeStamp();
 
     return ItemRequestStatus::IRS_OK;
 }
@@ -689,6 +697,82 @@ HANDLER_RESULT<BoardStackupResponse> API_HANDLER_BOARD::handleGetStackup(
     any.UnpackTo( response.mutable_stackup() );
 
     // User-settable layer names are not stored in BOARD_STACKUP at the moment
+    for( board::BoardStackupLayer& layer : *response.mutable_stackup()->mutable_layers() )
+    {
+        if( layer.type() == board::BoardStackupLayerType::BSLT_DIELECTRIC )
+            continue;
+
+        PCB_LAYER_ID id = FromProtoEnum<PCB_LAYER_ID>( layer.layer() );
+        wxCHECK2( id != UNDEFINED_LAYER, continue );
+
+        layer.set_user_name( board()->GetLayerName( id ) );
+    }
+
+    return response;
+}
+
+
+HANDLER_RESULT<BoardStackupResponse> API_HANDLER_BOARD::handleUpdateStackup(
+        const HANDLER_CONTEXT<UpdateBoardStackup>& aCtx )
+{
+    HANDLER_RESULT<bool> documentValidation = validateDocument( aCtx.Request.board() );
+
+    if( !documentValidation )
+        return tl::unexpected( documentValidation.error() );
+
+    // Deliberately no checkForHeadless(): a stackup is board data, not editor state, and the
+    // callers that most need to write one -- a build pipeline driving kicad-cli api-server -- have
+    // no frame.  handleGetStackup reads without a frame for the same reason.
+    BOARD_DESIGN_SETTINGS& bds = board()->GetDesignSettings();
+
+    // Work on a copy so a rejected message leaves the board's own stackup untouched.  Deserialize
+    // validates before it applies, but "the board is only written once the whole message was
+    // accepted" is worth having structurally rather than by the callee's good behaviour.
+    BOARD_STACKUP updated = board()->GetStackupOrDefault();
+
+    google::protobuf::Any packed;
+
+    if( !packed.PackFrom( aCtx.Request.stackup() ) || !updated.Deserialize( packed ) )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( "the given stackup does not describe this board's layers: it must "
+                             "carry the same layers, in the same order, with the same types and "
+                             "the same dielectric sublayer counts. Adding or removing layers is "
+                             "not done here, because it would delete whatever sits on the layers "
+                             "that went away." );
+        return tl::unexpected( e );
+    }
+
+    bds.GetStackupDescriptor() = updated;
+    bds.m_HasStackup = true;
+
+    // The board's own thickness is a derived quantity, so a stackup change that did not move it
+    // would leave the two disagreeing -- and the 3D viewer, the plotters and the impedance
+    // calculators all read the thickness rather than summing the stackup themselves.
+    bds.SetBoardThickness( updated.BuildBoardThicknessFromStackup() );
+
+    board()->SetModified();
+
+    BoardStackupResponse response;
+    google::protobuf::Any any;
+
+    bds.GetStackupDescriptor().Serialize( any );
+
+    if( !any.UnpackTo( response.mutable_stackup() ) )
+    {
+        // The stackup was already written; failing to describe it back is a reporting failure, not
+        // a reason to pretend nothing happened. Say so rather than returning an empty stackup that
+        // reads as "the board now has no layers".
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_UNKNOWN );
+        e.set_error_message( "the stackup was applied to the board, but could not be serialised "
+                             "for the response; re-read it with GetBoardStackup" );
+        return tl::unexpected( e );
+    }
+
+    // Same normalisation handleGetStackup applies: user-settable layer names do not live in
+    // BOARD_STACKUP, so they have to be filled in from the board on the way out.
     for( board::BoardStackupLayer& layer : *response.mutable_stackup()->mutable_layers() )
     {
         if( layer.type() == board::BoardStackupLayerType::BSLT_DIELECTRIC )
