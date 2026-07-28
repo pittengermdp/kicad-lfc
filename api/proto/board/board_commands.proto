@@ -42,7 +42,9 @@ message BoardStackupResponse
   kiapi.board.BoardStackup stackup = 1;
 }
 
-// Changes the stackup for the given board according to the contents of the message (**not yet implemented**)
+// Changes the stackup for the given board according to the contents of the message.
+// Updates the properties of the layers already present; a message describing a different set of
+// layers is rejected rather than partly applied.
 // WARNING: any existing content on layers that are removed by this call is deleted.  This operation cannot be undone.
 // Returns BoardStackupResponse with the updated stackup, in normalized form
 message UpdateBoardStackup

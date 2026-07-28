@@ -469,6 +469,23 @@ void BOARD_STACKUP::Serialize( google::protobuf::Any& aContainer ) const
     using namespace kiapi::board;
     BoardStackup stackup;
 
+    // Board-level fabrication constraints.  These were never written, so every one of them arrived
+    // at an API client as its default -- and `impedance` is not a cosmetic default: the gerber job
+    // writer gates the dielectric constants and loss tangents it emits on
+    // m_HasDielectricConstrains (gerber_jobfile_writer.cpp), and the fabrication drawing's
+    // "Impedance Controlled" row reads the same flag.  A stackup written over the API with careful
+    // dielectric heights, on a board that never got told it was impedance-controlled, ships those
+    // heights to a fabricator who is never shown them.
+    stackup.mutable_finish()->set_type_name( m_FinishType.ToUTF8() );
+    stackup.mutable_impedance()->set_is_controlled( m_HasDielectricConstrains );
+    stackup.mutable_edge()->mutable_plating()->set_has_edge_plating( m_EdgePlating );
+
+    // Two fields of BoardEdgeSettings are deliberately not written here.  `castellation` is not a
+    // stackup property at all -- it is derived from pad attributes via
+    // BOARD::GetPadWithCastellatedAttrCount(), which this object has no route to.  And
+    // `BoardEdgeConnector` is an empty message, so m_EdgeConnectorConstraints has nothing to be
+    // written into; expressing it needs a field on that message first.
+
     for( const BOARD_STACKUP_ITEM* item : m_list )
     {
         BoardStackupLayer* layer = stackup.mutable_layers()->Add();
@@ -538,6 +555,15 @@ bool BOARD_STACKUP::Deserialize( const google::protobuf::Any& aContainer )
     // dielectrics to".  So a mismatch is refused rather than partly obeyed.
     if( stackup.layers_size() != GetCount() )
         return false;
+
+    if( stackup.has_finish() )
+        m_FinishType = From_UTF8( stackup.finish().type_name().c_str() );
+
+    if( stackup.has_impedance() )
+        m_HasDielectricConstrains = stackup.impedance().is_controlled();
+
+    if( stackup.has_edge() && stackup.edge().has_plating() )
+        m_EdgePlating = stackup.edge().plating().has_edge_plating();
 
     // Validate the whole message before applying any of it.  A half-updated stackup is worse than
     // an unchanged one: it still looks like a stackup, and nothing downstream can tell that the
