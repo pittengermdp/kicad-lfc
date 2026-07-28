@@ -357,7 +357,12 @@ void FOOTPRINT::Serialize( google::protobuf::Any &aContainer ) const
     types::Footprint* def = footprint.mutable_definition();
 
     kiapi::common::PackLibId( def->mutable_id(), GetFPID() );
-    // anchor?
+
+    // The definition's items are serialized in absolute board coordinates.  The anchor records
+    // the footprint origin those coordinates were taken from, so that a client which edits only
+    // FootprintInstance::position moves the whole footprint instead of tearing it apart: on
+    // deserialization the items are shifted by (position - anchor).  See FOOTPRINT::Deserialize.
+    kiapi::common::PackVector2( *def->mutable_anchor(), GetPosition() );
     def->mutable_attributes()->set_description( GetLibDescription().ToUTF8() );
     def->mutable_attributes()->set_keywords( GetKeywords().ToUTF8() );
 
@@ -401,6 +406,15 @@ void FOOTPRINT::Serialize( google::protobuf::Any &aContainer ) const
 
         for( const wxString& padName : group )
             jumperGroup->add_pad_names( padName.ToUTF8() );
+    }
+
+    for( const FP_UNIT_INFO& unit : m_unitInfo )
+    {
+        types::FootprintUnit* unitMsg = def->add_units();
+        unitMsg->set_name( unit.m_unitName.ToUTF8() );
+
+        for( const wxString& pin : unit.m_pins )
+            unitMsg->add_pad_numbers( pin.ToUTF8() );
     }
 
     for( const PCB_FIELD* item : m_fields )
@@ -527,7 +541,7 @@ bool FOOTPRINT::Deserialize( const google::protobuf::Any &aContainer )
 
     // Definition
     SetFPID( kiapi::common::UnpackLibId( footprint.definition().id() ) );
-    // TODO: how should anchor be handled?
+    // The anchor is consumed at the end of this function, once the items it applies to exist.
     SetLibDescription( footprint.definition().attributes().description() );
     SetKeywords( footprint.definition().attributes().keywords() );
 
@@ -585,6 +599,19 @@ bool FOOTPRINT::Deserialize( const google::protobuf::Any &aContainer )
 
         if( !group.empty() )
             JumperPadGroups().push_back( std::move( group ) );
+    }
+
+    m_unitInfo.clear();
+
+    for( const types::FootprintUnit& unitMsg : footprint.definition().units() )
+    {
+        FP_UNIT_INFO unit;
+        unit.m_unitName = wxString::FromUTF8( unitMsg.name() );
+
+        for( const std::string& padNumber : unitMsg.pad_numbers() )
+            unit.m_pins.push_back( wxString::FromUTF8( padNumber ) );
+
+        m_unitInfo.push_back( std::move( unit ) );
     }
 
     LSET privateLayers;
@@ -664,6 +691,121 @@ bool FOOTPRINT::Deserialize( const google::protobuf::Any &aContainer )
         if( item && item->Deserialize( itemMsg ) )
             Add( item.release(), ADD_MODE::APPEND );
     }
+
+    // Definition items and mandatory fields arrive in absolute board coordinates, taken relative
+    // to definition().anchor() (see Serialize).  SetPosition() above has already put the origin
+    // where the caller asked for it, but every child was just installed at coordinates from the
+    // frame the message was *read* in.  If the caller moved the footprint by editing position()
+    // alone -- the natural way to move a footprint over the API -- those two frames differ, and
+    // the children have to be shifted into the new one or they stay behind at their old spots.
+    //
+    // A message with no anchor cannot say which frame its items belong to, so it keeps the
+    // historical behaviour of taking their coordinates literally.  That covers older clients and
+    // clients assembling a footprint from scratch.
+    //
+    // Two child kinds are deliberately absent from the shift below, because they are already
+    // expressed relative to the footprint origin and shifting them would break what works:
+    //   - 3D models, whose offset is relative by definition;
+    //   - zones, whose m_Poly lives in the footprint's library frame (which is why ZONE::Move has
+    //     to convert a board-space offset into that frame before applying it).
+    if( footprint.definition().has_anchor() )
+    {
+        const VECTOR2I anchor = kiapi::common::UnpackVector2( footprint.definition().anchor() );
+        const VECTOR2I delta = GetPosition() - anchor;
+
+        // Skip the no-op case rather than translating by zero: Move() round-trips through the
+        // parent transform, which is not guaranteed to be exactly lossless in integer units.
+        if( delta != VECTOR2I( 0, 0 ) )
+        {
+            for( PCB_FIELD* field : m_fields )
+                field->Move( delta );
+
+            for( PAD* pad : m_pads )
+                pad->Move( delta );
+
+            for( PCB_POINT* point : m_points )
+                point->Move( delta );
+
+            for( BOARD_ITEM* drawing : m_drawings )
+                drawing->Move( delta );
+        }
+    }
+
+    // A FootprintInstance states which side it is on twice: once in `layer`, and once in the
+    // layers of the `definition` items installed just above.  Serialize() writes both from the
+    // same footprint, so they always agree on the way out.  Nothing made them agree on the way
+    // back in.
+    //
+    // A client moving a footprint to the other side sets `layer` -- the only field in this message
+    // that names a side, and the natural way to do it -- and leaves the definition alone, because
+    // mirroring every pad and graphic by hand is precisely the work this API exists to spare it.
+    // The footprint then claimed to be on the back while its pads, courtyard and silkscreen stayed
+    // on the front: a part that solders to the wrong side of the board.  SetLayer() above cannot
+    // catch this, and is what let it through -- it assigns m_layer and the m_flipped flag and
+    // transforms nothing.  Neither can DRC name it; it surfaces as courtyard overlaps and
+    // silkscreen-over-copper, which read as cosmetic.
+    //
+    // So reconcile here, the one place with FOOTPRINT::Flip in reach.  Copper pads decide which
+    // side the definition actually arrived on, because they are what decides whether the board can
+    // be built; a footprint whose pads span both sides is asked of its courtyard instead, and one
+    // that answers neither is left alone rather than guessed at.
+    //
+    // Flip() also negates the orientation.  That is correct rather than incidental: a client that
+    // read this footprint, changed `layer` and wrote it back is asking for the same operation the
+    // user gets from the flip command, and that operation rotates as well as mirrors.
+    const PCB_LAYER_ID requestedSide =
+            FromProtoEnum<PCB_LAYER_ID, types::BoardLayer>( footprint.layer() );
+
+    if( requestedSide == F_Cu || requestedSide == B_Cu )
+    {
+        std::optional<PCB_LAYER_ID> definitionSide;
+
+        for( const PAD* pad : m_pads )
+        {
+            const bool onFront = pad->IsOnLayer( F_Cu );
+            const bool onBack = pad->IsOnLayer( B_Cu );
+
+            // Through-hole pads sit on both and say nothing about the side.
+            if( onFront != onBack )
+            {
+                definitionSide = onFront ? F_Cu : B_Cu;
+                break;
+            }
+        }
+
+        if( !definitionSide.has_value() )
+        {
+            for( const BOARD_ITEM* drawing : m_drawings )
+            {
+                if( drawing->GetLayer() == F_CrtYd )
+                {
+                    definitionSide = F_Cu;
+                    break;
+                }
+
+                if( drawing->GetLayer() == B_CrtYd )
+                {
+                    definitionSide = B_Cu;
+                    break;
+                }
+            }
+        }
+
+        if( definitionSide.has_value() && definitionSide.value() != requestedSide )
+        {
+            // Flip() derives the destination by flipping the current layer, so point it at where
+            // the children actually are and let it compute its way back to what was asked for.
+            BOARD_ITEM::SetLayer( definitionSide.value() );
+            Flip( GetPosition(), FLIP_DIRECTION::LEFT_RIGHT );
+        }
+    }
+
+    // Every pad, graphic and zone was just torn down and rebuilt, so the cached bounding box,
+    // hull and courtyards describe a footprint that no longer exists.  SetPosition() above only
+    // translated those caches by its own delta -- correct for a plain move, but meaningless once
+    // the children underneath them have been replaced.  Leaving them stale makes the bounding-box
+    // API report the union of where the footprint was and where it now is.
+    InvalidateGeometryCaches();
 
     return true;
 }
