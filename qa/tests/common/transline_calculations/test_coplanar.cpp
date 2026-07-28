@@ -132,6 +132,33 @@ BOOST_AUTO_TEST_CASE( BackMetalLowersImpedance )
 }
 
 
+// Conductor loss anchor.  This is deliberately not redundant with the two impedance anchors
+// above: Z0 depends on the RATIO K(k) / K(k'), whereas the Ghione conductor-loss factor
+// depends on their PRODUCT, via ac / (4 * ZF0 * kk1 * kpk1 * (1 - k1^2)).  A modulus/parameter
+// confusion perturbs a ratio and a product by different amounts -- here 3.4 % and 23.6 %
+// respectively -- so pinning both constrains the elliptic convention twice over, along two
+// quantities that no single wrong implementation can satisfy at once.
+//
+// Expected value derived from Ghione, Goano, Naldi, "A CAD-oriented model for the ohmic losses
+// of multiconductor coplanar lines in hybrid and monolithic MIC's", GAAS'96 paper 8A2,
+// eq. (13)-(14), on Wheeler's incremental-inductance rule, evaluated with an independent
+// complete-elliptic-integral routine: 0.110569 dB over the 100 mm fixture length.  The pre-fix
+// code produced 0.089171 dB, 19.4 % low.
+BOOST_AUTO_TEST_CASE( ConductorLossAnchor )
+{
+    COPLANAR calc;
+    SetDefaults( calc );
+
+    calc.Analyse();
+
+    const double loss_c = calc.GetAnalysisResults()[TCP::LOSS_CONDUCTOR].first;
+    BOOST_TEST( std::isfinite( loss_c ) );
+    BOOST_TEST( loss_c > 0.0 );
+
+    BOOST_TEST( loss_c == 0.110569, boost::test_tools::tolerance( 0.005 ) );
+}
+
+
 // Dielectric loss should be finite, positive, and broadly consistent with the quasi-TEM
 // closed-form alpha_d = pi * f * sqrt(eps_eff) * tan(delta) / c within a generous
 // tolerance (the implementation applies an additional (eps_r / (eps_r - 1)) weighting).
