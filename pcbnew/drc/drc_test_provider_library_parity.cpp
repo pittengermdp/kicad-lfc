@@ -29,6 +29,7 @@
 #include <zone.h>
 #include <footprint.h>
 #include <pad.h>
+#include <reporter.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_item.h>
 #include <drc/drc_test_provider.h>
@@ -809,6 +810,17 @@ bool FOOTPRINT::FootprintNeedsUpdate( const FOOTPRINT* aLibFP, int aCompareFlags
 
     temp->SetParent( GetBoard() );
 
+    // Put the library copy on the same side as the footprint being checked before comparing.
+    //
+    // FOOTPRINT::Flip() mirrors its children's *library-frame* state directly rather than only
+    // recording a mirror in the parent transform, and the shape comparison below reads that same
+    // library frame (GetLibraryStart(), GetLibraryEnd(), ...). So an unflipped library copy has
+    // library coordinates that are the mirror of any back-side footprint's, and every one of them
+    // reports as differing from the library it came from -- on this project, all 123 back-side
+    // footprints of 130, with the 7 front-side ones clean.
+    if( IsFlipped() != temp->IsFlipped() )
+        temp->Flip( temp->GetPosition(), FLIP_DIRECTION::TOP_BOTTOM );
+
     for( BOARD_ITEM* item : temp->GraphicalItems() )
         item->NormalizeForCompare();
 
@@ -1190,7 +1202,14 @@ bool DRC_TEST_PROVIDER_LIBRARY_PARITY::Run()
                 reportViolation( drcItem, footprint->GetCenter(), UNDEFINED_LAYER );
             }
         }
-        else if( footprint->FootprintNeedsUpdate( libFootprint.get(), BOARD_ITEM::COMPARE_FLAGS::DRC ) )
+        // Ask *why* while asking whether.  FootprintNeedsUpdate already explains each difference
+        // to a reporter, and this call site was discarding that by passing none -- so the
+        // violation could say a footprint differs from its library and never say in what, which
+        // leaves no way to act on it short of rebuilding the footprint and hoping.  The comparison
+        // is the same either way; only the explanation is new.
+        else if( WX_STRING_REPORTER reasons;
+                 footprint->FootprintNeedsUpdate( libFootprint.get(),
+                                                  BOARD_ITEM::COMPARE_FLAGS::DRC, &reasons ) )
         {
             if( !m_drcEngine->IsErrorLimitExceeded( DRCE_LIB_FOOTPRINT_MISMATCH ) )
             {
@@ -1198,6 +1217,19 @@ bool DRC_TEST_PROVIDER_LIBRARY_PARITY::Run()
                 msg.Printf( _( "Footprint '%s' does not match copy in library '%s'" ),
                             fpName,
                             libName );
+
+                if( reasons.HasMessage() )
+                {
+                    wxString detail = reasons.GetMessages();
+                    detail.Replace( wxT( "\n" ), wxT( "; " ) );
+                    detail.Trim();
+
+                    if( detail.EndsWith( wxT( ";" ) ) )
+                        detail.RemoveLast();
+
+                    msg += wxString::Format( wxT( " (%s)" ), detail );
+                }
+
                 drcItem->SetErrorMessage( msg );
                 drcItem->SetItems( footprint );
                 reportViolation( drcItem, footprint->GetCenter(), UNDEFINED_LAYER );
