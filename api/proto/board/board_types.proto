@@ -568,6 +568,23 @@ enum PadType
   PT_NPTH = 4;
 }
 
+// The fabrication property of a pad: what the pad is *for*, beyond its copper.  Affects zone
+// connection, DFM checks and fabrication output, so a pad that loses it is not the same pad.
+// Since: 11.0.0
+enum PadFabricationProperty
+{
+  PFP_UNKNOWN = 0;
+  PFP_NONE = 1;
+  PFP_BGA = 2;
+  PFP_FIDUCIAL_GLOBAL = 3;
+  PFP_FIDUCIAL_LOCAL = 4;
+  PFP_TESTPOINT = 5;
+  PFP_HEATSINK = 6;
+  PFP_CASTELLATED = 7;
+  PFP_MECHANICAL = 8;
+  PFP_PRESSFIT = 9;
+}
+
 enum PadSimElectricalType
 {
     PSET_NONE = 0;
@@ -610,7 +627,9 @@ message Pad
   PadType type = 5;
   PadStack pad_stack = 6;
 
-  // A pad's position is always relative to the parent footprint's origin
+  // A pad's position is in absolute board coordinates, in the frame given by the anchor of the
+  // Footprint that contains it.  To move a pad's parent footprint, change only
+  // FootprintInstance.position and leave the anchor as it was read: the pads follow.
   kiapi.common.types.Vector2 position = 7;
 
   // Copper-to-copper clearance override
@@ -628,6 +647,9 @@ message Pad
 
   // Since: 11.0.0
   PadSimElectricalType sim_electrical_type = 12;
+
+  // Since: 11.0.0
+  PadFabricationProperty fabrication_property = 13;
 }
 
 enum ZoneType
@@ -756,6 +778,15 @@ message RuleAreaSettings
   bool placement_enabled = 6;
   PlacementRuleSourceType placement_source_type = 7;
   string placement_source = 8;
+
+  // A rule area fills no copper, so these three do nothing for it -- but the board file stores
+  // them all the same, and a footprint that comes back with KiCad's defaults instead of the
+  // values its library gave it no longer matches that library.  Round-tripping them keeps a rule
+  // area the same object it was read as.
+  // Since: 11.0.0
+  kiapi.common.types.Distance thermal_relief_gap = 9;
+  kiapi.common.types.Distance thermal_relief_spoke_width = 10;
+  kiapi.common.types.Distance min_thickness = 11;
 }
 
 enum ZoneBorderStyle
@@ -1116,6 +1147,17 @@ message JumperGroup
   repeated string pad_names = 1;
 }
 
+/// One unit of a multi-unit footprint: a named subset of the footprint's pads corresponding to a
+/// unit of the schematic symbol it was made for.
+message FootprintUnit
+{
+  /// The unit designator, e.g. "A"
+  string name = 1;
+
+  /// The pad numbers belonging to this unit
+  repeated string pad_numbers = 2;
+}
+
 message JumperSettings
 {
   /// If true, duplicate pad names in this footprint are jumpered together
@@ -1128,6 +1170,12 @@ message JumperSettings
 message Footprint
 {
   kiapi.common.types.LibraryIdentifier id         = 1;
+
+  // The footprint origin that this definition's items were serialized against.  Items carry
+  // absolute board coordinates, so the anchor is what makes them interpretable: on deserialization
+  // KiCad shifts every item by (FootprintInstance.position - anchor).  A client that wants to move
+  // a footprint therefore sets FootprintInstance.position and leaves both the anchor and the items
+  // exactly as it read them.  If the anchor is unset, item coordinates are taken literally.
   kiapi.common.types.Vector2           anchor     = 2;
   FootprintAttributes                  attributes = 3;
   FootprintDesignRuleOverrides         overrides  = 4;
@@ -1143,6 +1191,9 @@ message Footprint
   repeated google.protobuf.Any items = 11;
 
   JumperSettings jumpers = 12;
+
+  /// The units of a multi-unit footprint, empty for a single-unit one.
+  repeated FootprintUnit units = 13;
 }
 
 // An instance of a footprint on a board

@@ -283,6 +283,14 @@ void ZONE::Serialize( google::protobuf::Any& aContainer ) const
         ra->set_placement_source( m_placementAreaSource.ToUTF8() );
         ra->set_placement_source_type( ToProtoEnum<PLACEMENT_SOURCE_T,
                                                    types::PlacementRuleSourceType>( m_placementAreaSourceType ) );
+
+        // Carried even though a rule area fills no copper: the board file stores them, so a rule
+        // area that round-trips without them comes back holding KiCad's defaults instead of what
+        // its library gave it.  A Tag-Connect land's 0.508 mm became 0.5 mm that way, and the
+        // footprint stopped matching the library it was instantiated from.
+        ra->mutable_thermal_relief_gap()->set_value_nm( m_thermalReliefGap );
+        ra->mutable_thermal_relief_spoke_width()->set_value_nm( m_thermalReliefSpokeWidth );
+        ra->mutable_min_thickness()->set_value_nm( m_ZoneMinThickness );
     }
     else
     {
@@ -395,6 +403,18 @@ bool ZONE::Deserialize( const google::protobuf::Any& aContainer )
         m_placementAreaEnabled = ra.placement_enabled();
         m_placementAreaSource = wxString::FromUTF8( ra.placement_source() );
         m_placementAreaSourceType = FromProtoEnum<PLACEMENT_SOURCE_T>( ra.placement_source_type() );
+
+        // Only when the sender actually set them: a client that predates these fields sends zero,
+        // and taking that literally would replace a rule area's stored values with 0 rather than
+        // leave them as they were read.
+        if( ra.has_thermal_relief_gap() )
+            m_thermalReliefGap = ra.thermal_relief_gap().value_nm();
+
+        if( ra.has_thermal_relief_spoke_width() )
+            m_thermalReliefSpokeWidth = ra.thermal_relief_spoke_width().value_nm();
+
+        if( ra.has_min_thickness() )
+            m_ZoneMinThickness = ra.min_thickness().value_nm();
     }
     else
     {

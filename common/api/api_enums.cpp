@@ -672,6 +672,54 @@ types::ElectricalPinType ToProtoEnum( ELECTRICAL_PINTYPE aValue )
 
 
 template <>
+PAD_PROP FromProtoEnum( board::types::PadFabricationProperty aValue )
+{
+    switch( aValue )
+    {
+    case board::types::PadFabricationProperty::PFP_NONE:            return PAD_PROP::NONE;
+    case board::types::PadFabricationProperty::PFP_BGA:             return PAD_PROP::BGA;
+    case board::types::PadFabricationProperty::PFP_FIDUCIAL_GLOBAL: return PAD_PROP::FIDUCIAL_GLBL;
+    case board::types::PadFabricationProperty::PFP_FIDUCIAL_LOCAL:  return PAD_PROP::FIDUCIAL_LOCAL;
+    case board::types::PadFabricationProperty::PFP_TESTPOINT:       return PAD_PROP::TESTPOINT;
+    case board::types::PadFabricationProperty::PFP_HEATSINK:        return PAD_PROP::HEATSINK;
+    case board::types::PadFabricationProperty::PFP_CASTELLATED:     return PAD_PROP::CASTELLATED;
+    case board::types::PadFabricationProperty::PFP_MECHANICAL:      return PAD_PROP::MECHANICAL;
+    case board::types::PadFabricationProperty::PFP_PRESSFIT:        return PAD_PROP::PRESSFIT;
+
+    // An older client that does not know this field sends 0, which is indistinguishable from a
+    // pad that genuinely has no property -- so treat it as NONE rather than refusing the write.
+    case board::types::PadFabricationProperty::PFP_UNKNOWN:         return PAD_PROP::NONE;
+
+    default:
+        wxCHECK_MSG( false, PAD_PROP::NONE,
+                     "Unhandled case in FromProtoEnum<types::PadFabricationProperty>" );
+    }
+}
+
+
+template <>
+board::types::PadFabricationProperty ToProtoEnum( PAD_PROP aValue )
+{
+    switch( aValue )
+    {
+    case PAD_PROP::NONE:           return board::types::PadFabricationProperty::PFP_NONE;
+    case PAD_PROP::BGA:            return board::types::PadFabricationProperty::PFP_BGA;
+    case PAD_PROP::FIDUCIAL_GLBL:  return board::types::PadFabricationProperty::PFP_FIDUCIAL_GLOBAL;
+    case PAD_PROP::FIDUCIAL_LOCAL: return board::types::PadFabricationProperty::PFP_FIDUCIAL_LOCAL;
+    case PAD_PROP::TESTPOINT:      return board::types::PadFabricationProperty::PFP_TESTPOINT;
+    case PAD_PROP::HEATSINK:       return board::types::PadFabricationProperty::PFP_HEATSINK;
+    case PAD_PROP::CASTELLATED:    return board::types::PadFabricationProperty::PFP_CASTELLATED;
+    case PAD_PROP::MECHANICAL:     return board::types::PadFabricationProperty::PFP_MECHANICAL;
+    case PAD_PROP::PRESSFIT:       return board::types::PadFabricationProperty::PFP_PRESSFIT;
+
+    default:
+        wxCHECK_MSG( false, board::types::PadFabricationProperty::PFP_NONE,
+                     "Unhandled case in ToProtoEnum<PAD_PROP>" );
+    }
+}
+
+
+template <>
 PAD_SIM_ELECTRICAL_TYPE FromProtoEnum( board::types::PadSimElectricalType aValue )
 {
     switch( aValue )
