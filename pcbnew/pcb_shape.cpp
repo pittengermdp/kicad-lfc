@@ -771,7 +771,35 @@ void PCB_SHAPE::NormalizeForCompare()
         }
     }
     else
+    {
         Normalize();
+
+        // Drop a closing vertex that merely repeats the first.
+        //
+        // A polygon outline in a .kicad_mod is written closed -- the last (xy) repeats the first --
+        // while SHAPE_LINE_CHAIN carries closure as a flag and does not store that point.  So a
+        // footprint that has been through anything holding it in memory comes back with one fewer
+        // vertex than the library file it was instantiated from, describing exactly the same
+        // shape, and the comparison below counts points and calls it a difference.
+        //
+        // Measured on one project: every footprint whose library polygons repeat their closing
+        // point was reported as not matching its library, and every footprint whose polygons do
+        // not was clean -- 20 out of 20, including parts carrying 14 and 8 polygons respectively.
+        // Nothing about the geometry differed in any of them.
+        if( m_shape == SHAPE_T::POLY )
+        {
+            SHAPE_POLY_SET& poly = GetPolyShape();
+
+            for( int ii = 0; ii < poly.OutlineCount(); ++ii )
+            {
+                SHAPE_LINE_CHAIN& outline = poly.Outline( ii );
+                int count = outline.PointCount();
+
+                if( count > 2 && outline.CPoint( 0 ) == outline.CPoint( count - 1 ) )
+                    outline.Remove( count - 1 );
+            }
+        }
+    }
 }
 
 
