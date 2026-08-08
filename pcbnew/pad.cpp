@@ -446,6 +446,23 @@ bool PAD::Deserialize( const google::protobuf::Any &aContainer )
     padStackWrapper.PackFrom( pad.pad_stack() );
     m_padStack.Deserialize( padStackWrapper );
 
+    // A pad's angle lives in m_libOrientation, relative to its footprint; the padstack's own
+    // orientation is a derived cache of the absolute value, which is what Serialize() writes and
+    // what PADSTACK::Deserialize() has just restored.  Every accessor -- GetOrientation(),
+    // GetFPRelativeOrientation(), Flip(), the board writer -- reads m_libOrientation, and nothing
+    // above touches it, so the deserialized angle was being dropped on the floor.
+    //
+    // Pushing it back through SetOrientation() re-derives m_libOrientation from the parent, which
+    // is already in place: CreateItemForType() constructs the pad with its footprint, and
+    // FOOTPRINT::Deserialize() sets the footprint's orientation before deserializing any child.
+    //
+    // The symptom was silent and survived a full pipeline: a client that read a footprint, moved
+    // it and wrote it back got every pad's rotation reset to its footprint's.  On a USON-10 that
+    // turns a 0.3 x 0.55 mm pad from 0.3 mm tall into 0.55 mm on a 0.5 mm pitch, so neighbouring
+    // pads overlap -- and because the pads still *have* an angle in the file (their footprint's),
+    // nothing reads as missing.
+    SetOrientation( m_padStack.GetOrientation() );
+
     SetLayer( m_padStack.StartLayer() );
 
     if( pad.has_copper_clearance_override() )
