@@ -533,8 +533,33 @@ HANDLER_RESULT<BoardEnabledLayersResponse> API_HANDLER_PCB::handleSetBoardEnable
 
     LSET previousEnabled = board->GetEnabledLayers();
     LSET changedLayers = enabled ^ previousEnabled;
+    int  previousCopperCount = board->GetCopperLayerCount();
 
     board->SetEnabledLayers( enabled );
+
+    // A stackup describes a specific number of copper layers, so changing that number invalidates
+    // the one the board is holding. Nothing here used to rebuild it, and the result was a board
+    // that reported 8 copper layers from GetEnabledLayers() while GetBoardStackup() still described
+    // 6 copper and 5 dielectrics -- a board whose own two accounts of itself disagreed, with no
+    // error anywhere to say so.
+    //
+    // BOARD::GetStackupOrDefault() already rebuilds from the copper count for this reason; this is
+    // the same call, applied at the point the count actually changes. It does discard a custom
+    // stackup, which is correct: a stackup for a different layer count is not a thing worth
+    // preserving, and the caller that changed the count is the one in a position to write the new
+    // dielectrics.
+    // Built into a fresh BOARD_STACKUP and assigned, not built into the existing descriptor:
+    // BuildDefaultStackupList only ever calls Add(), so building into a populated descriptor
+    // appends to it. Doing that here produced a stackup of 14 copper and 12 dielectric layers on an
+    // 8-layer board -- the old 6 and 5 with a new 8 and 7 stacked behind them. BOARD::
+    // GetStackupOrDefault() builds into a local for the same reason.
+    if( copperLayerCount != previousCopperCount )
+    {
+        BOARD_DESIGN_SETTINGS& bds = board->GetDesignSettings();
+        BOARD_STACKUP          rebuilt;
+        rebuilt.BuildDefaultStackupList( &bds, copperLayerCount );
+        bds.GetStackupDescriptor() = rebuilt;
+    }
     board->SetVisibleLayers( board->GetVisibleLayers() | changedLayers );
 
     LSEQ removedLayers;
