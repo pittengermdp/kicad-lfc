@@ -555,11 +555,20 @@ HANDLER_RESULT<BoardEnabledLayersResponse> API_HANDLER_PCB::handleSetBoardEnable
             modified |= board->RemoveAllItemsOnLayer( layer_id );
     }
 
-    if( enabled != previousEnabled )
-        frame()->UpdateUserInterface();
+    // Guarded, because a headless session has no frame. `kicad-cli api-server` runs this handler
+    // with m_frame null, so an unguarded UpdateUserInterface() dereferences null and takes the
+    // server down -- the client sees only "request timed out", with no error and no reply. Every
+    // other UI call in this file is already guarded this way (see handleUpdateBoardDesignRules and
+    // handleFillZones); this handler was the one that was not, and changing the copper layer count
+    // over the API was unusable in consequence.
+    if( frame() )
+    {
+        if( enabled != previousEnabled )
+            frame()->UpdateUserInterface();
 
-    if( modified )
-        frame()->OnModify();
+        if( modified )
+            frame()->OnModify();
+    }
 
     BoardEnabledLayersResponse response;
 
