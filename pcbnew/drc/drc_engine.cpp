@@ -50,6 +50,7 @@
 #include <project/tuning_profiles.h>
 #include <connectivity/connectivity_data.h>
 #include <connectivity/from_to_cache.h>
+#include <limits>
 
 
 // wxListBox's performance degrades horrifically with very large datasets.  It's not clear
@@ -916,10 +917,37 @@ void DRC_ENGINE::RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aT
     m_reportAllTrackErrors = aReportAllTrackErrors;
     m_testFootprints = aTestFootprints;
 
+    // The 199/499 caps exist because "wxListBox's performance degrades horrifically with very large
+    // datasets" -- a property of the GUI dialog, not of the check.  There is no list box behind
+    // kicad-cli or the IPC API, and there a capped code reports a floor rather than a count: 199
+    // and 1900 are indistinguishable, so a remediation pass cannot tell progress from a plateau,
+    // and "we fixed 300 clearance errors" can leave the number exactly where it was.
+    //
+    // KICAD_DRC_MAX_PER_CODE raises both caps for the whole run.  An environment variable rather
+    // than a CLI flag because the limit is a property of *how the results will be consumed* rather
+    // than of the job -- the same reason KICAD_DRC_PROFILE above is one -- and because it then
+    // applies to the IPC path too without a second surface to keep in step.  Unset, or set to
+    // anything that is not a positive integer, nothing changes.
+    int      overrideLimit = 0;
+    wxString overrideText;
+
+    if( wxGetEnv( wxT( "KICAD_DRC_MAX_PER_CODE" ), &overrideText ) )
+    {
+        long parsed = 0;
+
+        if( overrideText.ToLong( &parsed ) && parsed > 0 && parsed <= std::numeric_limits<int>::max() )
+            overrideLimit = static_cast<int>( parsed );
+        else
+            wxLogTrace( traceDrcProfile, wxT( "KICAD_DRC_MAX_PER_CODE=%s is not a positive integer; ignored." ),
+                        overrideText );
+    }
+
     for( int ii = DRCE_FIRST; ii <= DRCE_LAST; ++ii )
     {
         if( m_designSettings->Ignore( ii ) )
             m_errorLimits[ ii ] = 0;
+        else if( overrideLimit > 0 )
+            m_errorLimits[ ii ] = overrideLimit;
         else if( ii == DRCE_CLEARANCE || ii == DRCE_UNCONNECTED_ITEMS )
             m_errorLimits[ ii ] = EXTENDED_ERROR_LIMIT;
         else
