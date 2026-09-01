@@ -219,6 +219,22 @@ BOOST_AUTO_TEST_CASE( DeleteItemRemovesFromSymbol )
 
     BOOST_CHECK( findByUuid( symbol, shapeId ) == nullptr );
     BOOST_CHECK( findByUuid( symbol, pinId ) != nullptr );
+
+    // The response has to say so too, and until 9337840a it did not: handleDeleteItems built an
+    // ItemDeletionResult on the stack each iteration and never called add_deleted_items(), so a
+    // caller deleting forty items received an empty list and an overall OK.  This test asserted on
+    // the document and never read the payload, which is why the bug survived to be found by a
+    // downstream API consumer instead of here.
+    //
+    // The overall status deliberately does NOT carry deletion success -- the proto documents that
+    // -- so the per-item rows are the only place a partial failure is visible, and a client that
+    // does not read them cannot tell a partial delete from a complete one.
+    kiapi::common::commands::DeleteItemsResponse deleteResponse;
+    BOOST_REQUIRE( deleteResult->message().UnpackTo( &deleteResponse ) );
+    BOOST_REQUIRE_EQUAL( deleteResponse.deleted_items_size(), 1 );
+    BOOST_CHECK_EQUAL( deleteResponse.deleted_items( 0 ).id().value(), shapeId.AsStdString() );
+    BOOST_CHECK_EQUAL( deleteResponse.deleted_items( 0 ).status(),
+                       kiapi::common::commands::ItemDeletionStatus::IDS_OK );
 }
 
 
