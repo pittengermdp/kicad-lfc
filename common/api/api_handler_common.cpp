@@ -156,6 +156,36 @@ HANDLER_RESULT<Empty> API_HANDLER_COMMON::handleSetNetClasses(
 
     netSettings->SetNetclasses( netClasses );
 
+    // Net classes live in the .kicad_pro, and until now nothing wrote them back: SaveDocument
+    // persists the board only, so a caller could set a track width, read it back changed, and
+    // still find the project file untouched. Persist here, the way handleSetTextVariables does for
+    // the other half of the project file.
+    //
+    // Report the failure rather than swallowing it. SETTINGS_MANAGER::SaveProject() returns false
+    // for a read-only project and for one absent from m_project_files, and a silent false is
+    // indistinguishable from a successful write to every API client.
+    PROJECT& project = Pgm().GetSettingsManager().Prj();
+
+    if( project.IsNullProject() )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_NOT_READY );
+        e.set_error_message( "no valid project is loaded, cannot save net classes" );
+        return tl::unexpected( e );
+    }
+
+    if( !Pgm().GetSettingsManager().SaveProject() )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_NOT_READY );
+        e.set_error_message( "net classes were updated in memory but the project file could not be "
+                             "written: project '"
+                             + project.GetProjectFullName().ToStdString() + "' is "
+                             + ( project.IsReadOnly() ? "read-only"
+                                                      : "not registered for saving" ) );
+        return tl::unexpected( e );
+    }
+
     return Empty();
 }
 

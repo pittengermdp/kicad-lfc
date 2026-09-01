@@ -167,7 +167,16 @@ void NETCLASS::Serialize( google::protobuf::Any &aContainer ) const
     nc.set_name( m_Name.ToUTF8() );
     nc.set_priority( m_Priority );
 
-    nc.set_type( m_constituents.empty() ? project::NCT_EXPLICIT : project::NCT_IMPLICIT );
+    // A netclass is implicit when it is a *combination* of others, synthesised because a net
+    // carries more than one assignment. Every NETCLASS holds itself in m_constituents (see the
+    // constructor), so the vector is never empty -- and testing empty() reported every class,
+    // including every user-defined one, as implicit. Deserialize() refuses implicit classes, so
+    // this made a Get/Set round-trip over the API a silent no-op for every netclass in every
+    // project: the caller got a success response and nothing changed.
+    //
+    // One constituent means the class stands alone; two or more means it is a combination. That is
+    // the same test GetHumanReadableName() uses to decide whether to print a compound name.
+    nc.set_type( m_constituents.size() > 1 ? project::NCT_IMPLICIT : project::NCT_EXPLICIT );
 
     for( NETCLASS* member : m_constituents )
         nc.add_constituents( member->GetName() );
@@ -246,7 +255,10 @@ bool NETCLASS::Deserialize( const google::protobuf::Any &aContainer )
     if( nc.type() == project::NCT_IMPLICIT )
         return false;
 
-    SetConstituentNetclasses( {} );
+    // An explicit class is its own sole constituent -- the invariant the constructor establishes.
+    // Clearing the vector outright broke it, leaving a class that GetHumanReadableName() asserts
+    // on and that Serialize() would then round-trip back out as explicit-with-no-constituents.
+    SetConstituentNetclasses( { this } );
 
     if( nc.board().has_clearance() )
         m_Clearance = nc.board().clearance().value_nm();

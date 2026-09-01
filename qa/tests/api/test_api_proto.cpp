@@ -29,6 +29,7 @@
 
 #include <board.h>
 #include <footprint.h>
+#include <pad.h>
 #include <pcb_barcode.h>
 #include <pcb_dimension.h>
 #include <pcb_reference_image.h>
@@ -217,6 +218,153 @@ BOOST_FIXTURE_TEST_CASE( CopperThievingZoneRoundTrip, PROTO_TEST_FIXTURE )
     BOOST_CHECK_EQUAL( loaded.line_width, thieving.line_width );
     BOOST_CHECK_EQUAL( loaded.stagger, true );
     BOOST_CHECK( loaded.orientation == EDA_ANGLE( 15.0, DEGREES_T ) );
+}
+
+
+/**
+ * Moving a footprint over the API means editing FootprintInstance::position and sending the
+ * message back.  The definition items travel in absolute board coordinates, so without the
+ * anchor there is no way for KiCad to tell that they belong to the footprint's *old* origin,
+ * and the pads stay behind while the origin walks off -- which silently destroys the footprint.
+ *
+ * This checks the three behaviours the anchor has to provide:
+ *   1. an unmodified round-trip leaves everything exactly where it was;
+ *   2. a position-only edit carries the pads along with the origin;
+ *   3. a message with no anchor keeps the historical take-coordinates-literally behaviour.
+ */
+BOOST_FIXTURE_TEST_CASE( FootprintPositionOnlyMove, PROTO_TEST_FIXTURE )
+{
+    m_board = std::make_unique<BOARD>();
+
+    const VECTOR2I origin( pcbIUScale.mmToIU( 100 ), pcbIUScale.mmToIU( 50 ) );
+    const VECTOR2I padOffset( pcbIUScale.mmToIU( 0.51 ), 0 );
+
+    FOOTPRINT* footprint = new FOOTPRINT( m_board.get() );
+    footprint->SetPosition( origin );
+
+    PAD* pad = new PAD( footprint );
+    pad->SetNumber( wxT( "1" ) );
+    pad->SetPosition( origin + padOffset );
+    footprint->Add( pad, ADD_MODE::APPEND );
+
+    m_board->Add( footprint );
+
+    BOOST_REQUIRE_EQUAL( footprint->Pads().size(), 1 );
+    BOOST_REQUIRE( footprint->Pads()[0]->GetPosition() == origin + padOffset );
+
+    google::protobuf::Any any;
+    BOOST_REQUIRE_NO_THROW( footprint->Serialize( any ) );
+
+    kiapi::board::types::FootprintInstance proto;
+    BOOST_REQUIRE( any.UnpackTo( &proto ) );
+
+    // Serialize must record the frame the items were written in.
+    BOOST_REQUIRE( proto.definition().has_anchor() );
+    BOOST_CHECK_EQUAL( proto.definition().anchor().x_nm(), origin.x );
+    BOOST_CHECK_EQUAL( proto.definition().anchor().y_nm(), origin.y );
+
+    // 1. Untouched round-trip: nothing moves.
+    {
+        std::unique_ptr<FOOTPRINT> unchanged = std::make_unique<FOOTPRINT>( m_board.get() );
+        BOOST_REQUIRE( unchanged->Deserialize( any ) );
+        BOOST_REQUIRE_EQUAL( unchanged->Pads().size(), 1 );
+        BOOST_CHECK( unchanged->GetPosition() == origin );
+        BOOST_CHECK( unchanged->Pads()[0]->GetPosition() == origin + padOffset );
+    }
+
+    // 2. Position-only edit: the pad follows the origin.
+    {
+        const VECTOR2I moved = origin + VECTOR2I( pcbIUScale.mmToIU( 5 ), pcbIUScale.mmToIU( -3 ) );
+
+        kiapi::board::types::FootprintInstance edited = proto;
+        edited.mutable_position()->set_x_nm( moved.x );
+        edited.mutable_position()->set_y_nm( moved.y );
+
+        google::protobuf::Any editedAny;
+        BOOST_REQUIRE( editedAny.PackFrom( edited ) );
+
+        std::unique_ptr<FOOTPRINT> result = std::make_unique<FOOTPRINT>( m_board.get() );
+        BOOST_REQUIRE( result->Deserialize( editedAny ) );
+        BOOST_REQUIRE_EQUAL( result->Pads().size(), 1 );
+
+        BOOST_CHECK( result->GetPosition() == moved );
+        BOOST_CHECK( result->Pads()[0]->GetPosition() == moved + padOffset );
+
+        // The pad's offset from its own origin is what actually matters -- that is the quantity
+        // the corruption destroyed.
+        BOOST_CHECK( result->Pads()[0]->GetPosition() - result->GetPosition() == padOffset );
+    }
+
+    // 3. No anchor: item coordinates are taken literally, as they always were.
+    {
+        const VECTOR2I moved = origin + VECTOR2I( pcbIUScale.mmToIU( 5 ), 0 );
+
+        kiapi::board::types::FootprintInstance legacy = proto;
+        legacy.mutable_definition()->clear_anchor();
+        legacy.mutable_position()->set_x_nm( moved.x );
+        legacy.mutable_position()->set_y_nm( moved.y );
+
+        google::protobuf::Any legacyAny;
+        BOOST_REQUIRE( legacyAny.PackFrom( legacy ) );
+
+        std::unique_ptr<FOOTPRINT> result = std::make_unique<FOOTPRINT>( m_board.get() );
+        BOOST_REQUIRE( result->Deserialize( legacyAny ) );
+        BOOST_REQUIRE_EQUAL( result->Pads().size(), 1 );
+
+        BOOST_CHECK( result->GetPosition() == moved );
+        BOOST_CHECK( result->Pads()[0]->GetPosition() == origin + padOffset );
+    }
+}
+
+
+/**
+ * A multi-unit footprint records which pads belong to which unit of the schematic symbol it was
+ * made for.  That is design intent, not derived data -- nothing reconstructs it -- so it has to
+ * survive a round trip through the API or every footprint updated over IPC silently loses it.
+ */
+BOOST_FIXTURE_TEST_CASE( FootprintUnitInfoRoundTrip, PROTO_TEST_FIXTURE )
+{
+    m_board = std::make_unique<BOARD>();
+
+    FOOTPRINT* footprint = new FOOTPRINT( m_board.get() );
+
+    FOOTPRINT::FP_UNIT_INFO unitA;
+    unitA.m_unitName = wxT( "A" );
+    unitA.m_pins = { wxT( "1" ), wxT( "2" ) };
+
+    FOOTPRINT::FP_UNIT_INFO unitB;
+    unitB.m_unitName = wxT( "B" );
+    unitB.m_pins = { wxT( "3" ) };
+
+    footprint->SetUnitInfo( { unitA, unitB } );
+    m_board->Add( footprint );
+
+    google::protobuf::Any any;
+    BOOST_REQUIRE_NO_THROW( footprint->Serialize( any ) );
+
+    kiapi::board::types::FootprintInstance proto;
+    BOOST_REQUIRE( any.UnpackTo( &proto ) );
+    BOOST_REQUIRE_EQUAL( proto.definition().units_size(), 2 );
+
+    std::unique_ptr<FOOTPRINT> result = std::make_unique<FOOTPRINT>( m_board.get() );
+    BOOST_REQUIRE( result->Deserialize( any ) );
+
+    const std::vector<FOOTPRINT::FP_UNIT_INFO>& units = result->GetUnitInfo();
+    BOOST_REQUIRE_EQUAL( units.size(), 2 );
+
+    BOOST_CHECK_EQUAL( units[0].m_unitName.ToStdString(), "A" );
+    BOOST_REQUIRE_EQUAL( units[0].m_pins.size(), 2 );
+    BOOST_CHECK_EQUAL( units[0].m_pins[0].ToStdString(), "1" );
+    BOOST_CHECK_EQUAL( units[0].m_pins[1].ToStdString(), "2" );
+
+    BOOST_CHECK_EQUAL( units[1].m_unitName.ToStdString(), "B" );
+    BOOST_REQUIRE_EQUAL( units[1].m_pins.size(), 1 );
+    BOOST_CHECK_EQUAL( units[1].m_pins[0].ToStdString(), "3" );
+
+    // Deserialize must replace the unit list, not append to it -- otherwise repeated updates of
+    // the same footprint accumulate duplicates.
+    BOOST_REQUIRE( result->Deserialize( any ) );
+    BOOST_CHECK_EQUAL( result->GetUnitInfo().size(), 2 );
 }
 
 

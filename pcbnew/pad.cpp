@@ -420,6 +420,7 @@ void PAD::Serialize( google::protobuf::Any &aContainer ) const
     }
 
     pad.set_sim_electrical_type( ToProtoEnum<PAD_SIM_ELECTRICAL_TYPE, PadSimElectricalType>( GetSimElectricalType() ) );
+    pad.set_fabrication_property( ToProtoEnum<PAD_PROP, PadFabricationProperty>( GetProperty() ) );
 
     aContainer.PackFrom( pad );
 }
@@ -441,6 +442,12 @@ bool PAD::Deserialize( const google::protobuf::Any &aContainer )
     SetPadToDieLength( pad.pad_to_die_length().value_nm() );
     SetPadToDieDelay( pad.pad_to_die_delay().value_as() );
     SetSimElectricalType( FromProtoEnum<PAD_SIM_ELECTRICAL_TYPE>( pad.sim_electrical_type() ) );
+
+    // A pad's fabrication property says what it is *for* -- a heatsink, a fiducial, a testpoint --
+    // and it drives zone connection, DFM checks and fabrication output.  It was never carried over
+    // the API at all, so every round trip reset it to NONE: the exposed pad of a QFN came back an
+    // ordinary pad, and the footprint stopped matching the library it was instantiated from.
+    SetProperty( FromProtoEnum<PAD_PROP>( pad.fabrication_property() ) );
 
     google::protobuf::Any padStackWrapper;
     padStackWrapper.PackFrom( pad.pad_stack() );
