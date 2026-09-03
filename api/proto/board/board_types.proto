@@ -1194,6 +1194,15 @@ message Footprint
 
   /// The units of a multi-unit footprint, empty for a single-unit one.
   repeated FootprintUnit units = 13;
+
+  // The footprint orientation those same coordinates were taken at.  With the anchor it completes
+  // the frame: the items sit at (anchor + R(anchor_orientation) * lib_position), so an anchor alone
+  // only lets KiCad undo a translation.  On deserialization the items are rotated about
+  // FootprintInstance.position by (FootprintInstance.orientation - anchor_orientation), which is
+  // what lets a client turn a footprint by editing FootprintInstance.orientation and leaving the
+  // definition exactly as it read it.  If it is unset, no rotation is applied and the items keep
+  // the angle they arrived at -- the behaviour of every client written before this field existed.
+  kiapi.common.types.Angle anchor_orientation = 14;
 }
 
 // An instance of a footprint on a board

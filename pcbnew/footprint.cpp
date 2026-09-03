@@ -363,6 +363,11 @@ void FOOTPRINT::Serialize( google::protobuf::Any &aContainer ) const
     // FootprintInstance::position moves the whole footprint instead of tearing it apart: on
     // deserialization the items are shifted by (position - anchor).  See FOOTPRINT::Deserialize.
     kiapi::common::PackVector2( *def->mutable_anchor(), GetPosition() );
+
+    // The anchor names the origin those coordinates were taken from; this names the angle.  A
+    // client that edits only FootprintInstance::orientation is asking for the same favour a
+    // position-only edit asks for, and it needs both halves of the frame to be granted it.
+    def->mutable_anchor_orientation()->set_value_degrees( GetOrientationDegrees() );
     def->mutable_attributes()->set_description( GetLibDescription().ToUTF8() );
     def->mutable_attributes()->set_keywords( GetKeywords().ToUTF8() );
 
@@ -728,6 +733,56 @@ bool FOOTPRINT::Deserialize( const google::protobuf::Any &aContainer )
 
             for( BOARD_ITEM* drawing : m_drawings )
                 drawing->Move( delta );
+        }
+    }
+
+    // The same argument, one degree of freedom over.  `anchor` undoes a translation; it cannot
+    // undo a rotation, because it does not say what angle the items were read at.  So a client
+    // that turned a footprint the natural way -- edit `orientation`, send the definition back
+    // untouched -- got a footprint whose transform said one angle and whose copper sat at another.
+    // SetOrientationDegrees() above cannot catch it either: it runs before Pads().clear(), so
+    // every pad it turns is thrown away and reinstalled from the message moments later, at the
+    // absolute coordinates the client read.  PAD::SetPosition() then solves for whatever library
+    // offset reproduces those coordinates under the new angle, and the part comes out looking
+    // rotated in every field that reports an angle while not one piece of copper has moved.
+    //
+    // Rotating the children here, about the origin they were just translated onto, restores the
+    // library frame exactly rather than approximately.  A pad arrives at (anchor + R(old)*lib);
+    // the block above has made that (position + R(old)*lib); rotating by (new - old) about
+    // position makes it (position + R(new)*lib), which is what InverseApply() undoes to give back
+    // `lib` unchanged.  PAD::Rotate() carries the pad's own angle through the same delta, so
+    // m_libOrientation lands back on its library value too.
+    //
+    // Two child kinds are left out, and for the mirror image of the reason the translation leaves
+    // them out: a zone's m_Poly and a 3D model's offset are already stored in the footprint's
+    // library frame, so the parent transform has *already* turned them.  Rotating them here would
+    // turn them twice.  (That asymmetry is the whole of the U6 antenna keep-out puzzle in the
+    // low_freq_comms tree: the pads appeared to follow a rotation and the keep-out did not,
+    // because only the zone was ever in a frame that rotates by itself.)
+    if( footprint.definition().has_anchor_orientation() )
+    {
+        EDA_ANGLE delta = GetOrientation()
+                          - EDA_ANGLE( footprint.definition().anchor_orientation().value_degrees(),
+                                       DEGREES_T );
+        delta.Normalize180();
+
+        // Skip the no-op rather than rotating by zero, for the reason the translation skips its
+        // own: Rotate() round-trips through the parent transform in integer units.
+        if( delta != ANGLE_0 )
+        {
+            const VECTOR2I rotationCentre = GetPosition();
+
+            for( PCB_FIELD* field : m_fields )
+                field->Rotate( rotationCentre, delta );
+
+            for( PAD* pad : m_pads )
+                pad->Rotate( rotationCentre, delta );
+
+            for( PCB_POINT* point : m_points )
+                point->Rotate( rotationCentre, delta );
+
+            for( BOARD_ITEM* drawing : m_drawings )
+                drawing->Rotate( rotationCentre, delta );
         }
     }
 

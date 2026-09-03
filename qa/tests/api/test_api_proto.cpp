@@ -318,6 +318,105 @@ BOOST_FIXTURE_TEST_CASE( FootprintPositionOnlyMove, PROTO_TEST_FIXTURE )
 
 
 /**
+ * Turning a footprint over the API means editing FootprintInstance::orientation and sending the
+ * message back.  The anchor makes a position-only edit work, but it names only an origin, so an
+ * orientation-only edit had nothing to reconcile against: SetOrientationDegrees() ran before the
+ * pads were torn down and rebuilt, and the rebuilt pads carried the absolute coordinates the
+ * client had read.  The transform said the part had turned and every piece of copper stayed put.
+ *
+ * The 180-degree case is used deliberately.  It is the one angle where no sign or handedness
+ * convention can hide a wrong answer -- the pad has to end up on the opposite side of its own
+ * origin -- so the check cannot pass by agreeing with the code it is testing.
+ *
+ * This checks the three behaviours the anchor orientation has to provide, matching the anchor's:
+ *   1. an unmodified round-trip leaves everything exactly where it was;
+ *   2. an orientation-only edit carries the pads, and their own angles, around the origin;
+ *   3. a message with no anchor orientation keeps the historical leave-the-items-alone behaviour.
+ */
+BOOST_FIXTURE_TEST_CASE( FootprintOrientationOnlyRotate, PROTO_TEST_FIXTURE )
+{
+    m_board = std::make_unique<BOARD>();
+
+    const VECTOR2I  origin( pcbIUScale.mmToIU( 100 ), pcbIUScale.mmToIU( 50 ) );
+    const VECTOR2I  padOffset( pcbIUScale.mmToIU( 4.75 ), pcbIUScale.mmToIU( -3.3 ) );
+    const EDA_ANGLE padAngle( 30.0, DEGREES_T );
+
+    FOOTPRINT* footprint = new FOOTPRINT( m_board.get() );
+    footprint->SetPosition( origin );
+    footprint->SetOrientation( ANGLE_180 );
+
+    PAD* pad = new PAD( footprint );
+    pad->SetNumber( wxT( "1" ) );
+    footprint->Add( pad, ADD_MODE::APPEND );
+    pad->SetPosition( origin + padOffset );
+    pad->SetFPRelativeOrientation( padAngle );
+
+    m_board->Add( footprint );
+
+    BOOST_REQUIRE_EQUAL( footprint->Pads().size(), 1 );
+    BOOST_REQUIRE( footprint->Pads()[0]->GetPosition() == origin + padOffset );
+
+    google::protobuf::Any any;
+    BOOST_REQUIRE_NO_THROW( footprint->Serialize( any ) );
+
+    kiapi::board::types::FootprintInstance proto;
+    BOOST_REQUIRE( any.UnpackTo( &proto ) );
+
+    // Serialize must record the angle the items were written at, not just the origin.
+    BOOST_REQUIRE( proto.definition().has_anchor_orientation() );
+    BOOST_CHECK_CLOSE( proto.definition().anchor_orientation().value_degrees(), 180.0, 1e-9 );
+
+    // 1. Untouched round-trip: nothing turns.
+    {
+        std::unique_ptr<FOOTPRINT> unchanged = std::make_unique<FOOTPRINT>( m_board.get() );
+        BOOST_REQUIRE( unchanged->Deserialize( any ) );
+        BOOST_REQUIRE_EQUAL( unchanged->Pads().size(), 1 );
+        BOOST_CHECK( unchanged->GetOrientation() == ANGLE_180 );
+        BOOST_CHECK( unchanged->Pads()[0]->GetPosition() == origin + padOffset );
+        BOOST_CHECK( unchanged->Pads()[0]->GetFPRelativeOrientation() == padAngle );
+    }
+
+    // 2. Orientation-only edit: the pad swings to the far side of the origin.
+    {
+        kiapi::board::types::FootprintInstance edited = proto;
+        edited.mutable_orientation()->set_value_degrees( 0.0 );
+
+        google::protobuf::Any editedAny;
+        BOOST_REQUIRE( editedAny.PackFrom( edited ) );
+
+        std::unique_ptr<FOOTPRINT> result = std::make_unique<FOOTPRINT>( m_board.get() );
+        BOOST_REQUIRE( result->Deserialize( editedAny ) );
+        BOOST_REQUIRE_EQUAL( result->Pads().size(), 1 );
+
+        BOOST_CHECK( result->GetOrientation() == ANGLE_0 );
+        BOOST_CHECK( result->GetPosition() == origin );
+        BOOST_CHECK( result->Pads()[0]->GetPosition() == origin - padOffset );
+
+        // The pad's angle is part of the same frame and has to make the trip with it: its
+        // footprint-relative value is a library property and must come out untouched.
+        BOOST_CHECK( result->Pads()[0]->GetFPRelativeOrientation() == padAngle );
+    }
+
+    // 3. No anchor orientation: the items are left exactly as they arrived, as they always were.
+    {
+        kiapi::board::types::FootprintInstance legacy = proto;
+        legacy.mutable_definition()->clear_anchor_orientation();
+        legacy.mutable_orientation()->set_value_degrees( 0.0 );
+
+        google::protobuf::Any legacyAny;
+        BOOST_REQUIRE( legacyAny.PackFrom( legacy ) );
+
+        std::unique_ptr<FOOTPRINT> result = std::make_unique<FOOTPRINT>( m_board.get() );
+        BOOST_REQUIRE( result->Deserialize( legacyAny ) );
+        BOOST_REQUIRE_EQUAL( result->Pads().size(), 1 );
+
+        BOOST_CHECK( result->GetOrientation() == ANGLE_0 );
+        BOOST_CHECK( result->Pads()[0]->GetPosition() == origin + padOffset );
+    }
+}
+
+
+/**
  * A multi-unit footprint records which pads belong to which unit of the schematic symbol it was
  * made for.  That is design intent, not derived data -- nothing reconstructs it -- so it has to
  * survive a round trip through the API or every footprint updated over IPC silently loses it.
