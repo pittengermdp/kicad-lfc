@@ -60,6 +60,8 @@ struct VIOLATION
     std::vector<AFFECTED_ITEM> items;
     bool                       excluded;
     wxString                   comment;     // exclusion comment; if any
+    bool                       has_pos = false; // the marker's own position, when the writer has one
+    COORDINATE                 pos = { 0.0, 0.0 };
 };
 
 inline void to_json( nlohmann::json& aJson, const VIOLATION& aViolation )
@@ -68,6 +70,11 @@ inline void to_json( nlohmann::json& aJson, const VIOLATION& aViolation )
     aJson["description"] = aViolation.description;
     aJson["severity"] = aViolation.severity;
     aJson["items"] = aViolation.items;
+
+    // A connection-width or copper-sliver violation names only the zone it is in; the marker is
+    // where the neck is, and without it a reader has a 2 mm number and a whole pour to search.
+    if( aViolation.has_pos )
+        aJson["pos"] = aViolation.pos;
 
     if( aViolation.excluded )
     {
@@ -84,6 +91,12 @@ inline void from_json( const nlohmann::json& aJson, VIOLATION& aViolation )
     aJson.at( "items" ).get_to( aViolation.items );
     aJson.at( "excluded" ).get_to( aViolation.excluded );
     aJson.at( "comment" ).get_to( aViolation.comment );
+
+    if( aJson.contains( "pos" ) )
+    {
+        aJson.at( "pos" ).get_to( aViolation.pos );
+        aViolation.has_pos = true;
+    }
 }
 
 

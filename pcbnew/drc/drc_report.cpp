@@ -180,6 +180,17 @@ bool DRC_REPORT::WriteJsonReport( const wxString& aFullFileName )
         RC_JSON::VIOLATION violation;
         item->GetJsonViolation( violation, &unitsProvider, severity, itemMap );
 
+        if( MARKER_BASE* marker = item->GetParent() )
+        {
+            violation.has_pos = true;
+            violation.pos.x = EDA_UNIT_UTILS::UI::ToUserUnit( unitsProvider.GetIuScale(),
+                                                              unitsProvider.GetUserUnits(),
+                                                              marker->GetPos().x );
+            violation.pos.y = EDA_UNIT_UTILS::UI::ToUserUnit( unitsProvider.GetIuScale(),
+                                                              unitsProvider.GetUserUnits(),
+                                                              marker->GetPos().y );
+        }
+
         reportHead.violations.push_back( violation );
     }
 
