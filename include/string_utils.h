@@ -26,6 +26,7 @@
 
 #include <wx/string.h>
 #include <wx/filename.h>
+#include <wx/datetime.h>
 
 #include <kicommon.h>
 
@@ -176,6 +177,16 @@ KICOMMON_API int PrintableCharCount( const wxString& aString );
  * @return a pointer on the first n char in text
  */
 KICOMMON_API char* StrPurge( char* text );
+
+/**
+ * The wall-clock stamp for export headers, honoring KICAD_GERBER_FIXED_DATE (docs/49 P11).
+ *
+ * With the variable set to an ISO 8601 value, returns that fixed wall-clock time so an identical
+ * board exports byte-identical files on a given machine (the host timezone supplies the offset
+ * representation); unset or unparseable, returns the real current time. One helper serves the
+ * gerber, drill and job-file date sites.
+ */
+KICOMMON_API wxDateTime GetFixedOrNowDateTime();
 
 /**
  * @return a string giving the current date and time.

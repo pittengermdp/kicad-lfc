@@ -285,8 +285,8 @@ bool GERBER_PLOTTER::StartPlot( const wxString& aPageNumber )
 
     // In gerber files, ASCII7 chars only are allowed.
     // So use a ISO date format (using a space as separator between date and time),
-    // not a localized date format
-    wxDateTime date = wxDateTime::Now();
+    // not a localized date format. The stamp honors KICAD_GERBER_FIXED_DATE (docs/49 P11).
+    wxDateTime date = GetFixedOrNowDateTime();
     fmt::println( m_outputFile, "G04 Created by KiCad ({}) date {}*",
              TO_UTF8( Title ), TO_UTF8( date.FormatISOCombined( ' ') ) );
 

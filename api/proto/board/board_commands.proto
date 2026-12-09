@@ -427,6 +427,16 @@ message DrcAffectedItem
 
   // Position in nanometres.
   kiapi.common.types.Vector2 position = 3;
+
+  // Attribution, so a client can act on a finding without re-reading the board to resolve the
+  // UUID. The owning footprint's reference; empty for board-level items.
+  string reference = 4;
+
+  // The pad number within the owning footprint; empty for non-pads.
+  string pad_number = 5;
+
+  // The item's net name; empty when unconnected.
+  string net_name = 6;
 }
 
 // A single DRC violation with structured data.
@@ -459,6 +469,20 @@ message RunPcbDrc
 
   // Optional: only run tests matching these pattern strings (empty = all tests).
   repeated string test_filter = 2;
+
+  // Report every collision per track, not just the first — the kicad-cli --all-track-errors
+  // semantics. Without it a track with ten collisions reports one, and a remediation loop
+  // scored against that number reads clean with nine still on the copper.
+  bool report_all_track_errors = 3;
+
+  // Refill zones before checking (kicad-cli --refill-zones). An unfilled zone reads as clean
+  // copper that is not there. This updates the in-memory board's fills, as the CLI job does.
+  bool refill_zones = 4;
+
+  // Raise the per-code violation cap for this run (0 = the engine's default: the
+  // KICAD_DRC_MAX_PER_CODE environment variable, else the stock 199/499 caps). A capped code
+  // reports a floor, not a count; a client that needs counts asks for them here.
+  uint32 max_per_code = 5;
 }
 
 message RunPcbDrcResponse

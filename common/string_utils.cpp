@@ -39,6 +39,7 @@
 #include "locale_io.h"
 #include <wx/event.h>
 #include <wx/uri.h>
+#include <wx/utils.h>
 #include <project.h>
 #include <common.h>
 
@@ -812,9 +813,28 @@ char* GetLine( FILE* File, char* Line, int* LineNum, int SizeLine )
 }
 
 
+wxDateTime GetFixedOrNowDateTime()
+{
+    // KICAD_GERBER_FIXED_DATE fixes the wall-clock stamp for reproducible exports (docs/49 P11).
+    // ParseISOCombined rejects a zone offset, so parse the date+time part and fix it to UTC: the
+    // value then fully determines the instant and its representation, on any machine timezone.
+    wxString fixedDate;
+
+    if( wxGetEnv( wxT( "KICAD_GERBER_FIXED_DATE" ), &fixedDate ) && fixedDate.Len() >= 19 )
+    {
+        wxDateTime parsed;
+
+        if( parsed.ParseISOCombined( fixedDate.Left( 19 ) ) )
+            return parsed.MakeFromTimezone( wxDateTime::UTC ).ToUTC();
+    }
+
+    return wxDateTime::Now();
+}
+
+
 wxString GetISO8601CurrentDateTime()
 {
-    return wxDateTime::Now().FormatISOCombined( 'T' );
+    return GetFixedOrNowDateTime().FormatISOCombined( 'T' );
 }
 
 

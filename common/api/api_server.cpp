@@ -220,6 +220,11 @@ void KICAD_API_SERVER::onApiRequest( std::string* aRequest )
 
     // Takes ownership and frees the wxCommandEvent
     QueueEvent( evt );
+
+    // Wake a loop that would otherwise poll for this event on a fixed sleep. Runs on the
+    // transport thread: the callback must be cheap and thread-safe.
+    if( m_requestQueuedCallback )
+        m_requestQueuedCallback();
 }
 
 

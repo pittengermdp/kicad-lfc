@@ -269,6 +269,15 @@ public:
     bool HasGeometryDependentRules() const { return m_hasGeometryDependentRules; }
 
     bool GetReportAllTrackErrors() const { return m_reportAllTrackErrors; }
+
+    /**
+     * Raises the per-code violation cap for the next RunTests, ahead of KICAD_DRC_MAX_PER_CODE.
+     *
+     * The IPC RunPcbDrc request carries its own cap so a client can ask for counts without
+     * setting the server process's environment. 0 (the default) leaves the env var / stock caps
+     * in charge. The caller resets it after the run; the engine is shared with the DRC tool.
+     */
+    void SetMaxPerCodeOverride( int aLimit ) { m_maxPerCodeOverride = aLimit; }
     bool GetTestFootprints() const { return m_testFootprints; }
 
     bool RulesValid() { return m_rulesValid; }
@@ -369,6 +378,7 @@ protected:
 
     std::vector<int>           m_errorLimits;
     mutable std::mutex         m_errorLimitsMutex;
+    int                        m_maxPerCodeOverride = 0;
     bool                       m_reportAllTrackErrors;
     bool                       m_testFootprints;
 

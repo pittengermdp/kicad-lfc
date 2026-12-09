@@ -1848,6 +1848,19 @@ HANDLER_RESULT<RunPcbDrcResponse> API_HANDLER_PCB::handleRunPcbDrc( const HANDLE
     BOARD_DESIGN_SETTINGS&  bds = brd->GetDesignSettings();
     std::shared_ptr<DRC_ENGINE> drcEngine = bds.m_DRCEngine;
 
+    // An unfilled zone reads as clean copper that is not there, so the caller can ask for the
+    // same refill the CLI's --refill-zones does. Headless fills run synchronously through the
+    // zone filler tool, as handleRefillZones does; this updates the in-memory board's fills.
+    if( aCtx.Request.refill_zones() )
+    {
+        TOOL_MANAGER* mgr = toolManager();
+
+        if( !mgr->FindTool( ZONE_FILLER_TOOL_NAME ) )
+            mgr->RegisterTool( new ZONE_FILLER_TOOL );
+
+        mgr->GetTool<ZONE_FILLER_TOOL>()->FillAllZones( nullptr, nullptr, true );
+    }
+
     UNITS_PROVIDER unitsProvider( pcbIUScale, EDA_UNITS::MM );
 
     std::map<KIID, EDA_ITEM*> itemMap;
@@ -1867,8 +1880,14 @@ HANDLER_RESULT<RunPcbDrcResponse> API_HANDLER_PCB::handleRunPcbDrc( const HANDLE
                 collected.emplace_back( aItem, severity );
             } );
 
-    drcEngine->RunTests( EDA_UNITS::MM, false, false );
+    // The engine is shared with the DRC tool: the per-request cap is set for this run and reset
+    // after, so it cannot leak into the next consumer.
+    if( aCtx.Request.max_per_code() > 0 )
+        drcEngine->SetMaxPerCodeOverride( static_cast<int>( aCtx.Request.max_per_code() ) );
+
+    drcEngine->RunTests( EDA_UNITS::MM, aCtx.Request.report_all_track_errors(), false );
     drcEngine->ClearViolationHandler();
+    drcEngine->SetMaxPerCodeOverride( 0 );
 
     RunPcbDrcResponse response;
 
@@ -1910,6 +1929,48 @@ HANDLER_RESULT<RunPcbDrcResponse> API_HANDLER_PCB::handleRunPcbDrc( const HANDLE
                     static_cast<int64_t>( jsonItem.pos.x * pcbIUScale.IU_PER_MM ) );
             affected->mutable_position()->set_y_nm(
                     static_cast<int64_t>( jsonItem.pos.y * pcbIUScale.IU_PER_MM ) );
+
+            // Attribution: pad -> part + pad number + net, track/via -> net, footprint -> part.
+            // The client can act on a finding without re-reading the board to resolve the UUID.
+            auto netIt = itemMap.find( KIID( jsonItem.uuid ) );
+
+            if( netIt == itemMap.end() )
+                continue;
+
+            EDA_ITEM* affectedItem = netIt->second;
+
+            auto setNet = [&]( NETINFO_ITEM* aNet )
+            {
+                if( aNet && aNet->GetNetCode() > 0 )
+                    affected->set_net_name( aNet->GetNetname().ToUTF8() );
+            };
+
+            switch( affectedItem->Type() )
+            {
+            case PCB_PAD_T:
+            {
+                PAD* pad = static_cast<PAD*>( affectedItem );
+
+                if( FOOTPRINT* fp = pad->GetParentFootprint() )
+                {
+                    affected->set_reference( fp->GetReference().ToUTF8() );
+                    affected->set_pad_number( pad->GetNumber().ToUTF8() );
+                }
+
+                setNet( pad->GetNet() );
+                break;
+            }
+            case PCB_FOOTPRINT_T:
+                affected->set_reference( static_cast<FOOTPRINT*>( affectedItem )->GetReference().ToUTF8() );
+                break;
+            case PCB_TRACE_T:
+            case PCB_ARC_T:
+            case PCB_VIA_T:
+                setNet( static_cast<BOARD_CONNECTED_ITEM*>( affectedItem )->GetNet() );
+                break;
+            default:
+                break;
+            }
         }
     }
 

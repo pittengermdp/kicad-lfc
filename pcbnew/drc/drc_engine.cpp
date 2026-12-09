@@ -928,10 +928,12 @@ void DRC_ENGINE::RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aT
     // than of the job -- the same reason KICAD_DRC_PROFILE above is one -- and because it then
     // applies to the IPC path too without a second surface to keep in step.  Unset, or set to
     // anything that is not a positive integer, nothing changes.
-    int      overrideLimit = 0;
+    // A per-request override (IPC RunPcbDrc) wins over the environment; the environment wins over
+    // the stock caps. See SetMaxPerCodeOverride.
+    int      overrideLimit = m_maxPerCodeOverride;
     wxString overrideText;
 
-    if( wxGetEnv( wxT( "KICAD_DRC_MAX_PER_CODE" ), &overrideText ) )
+    if( overrideLimit <= 0 && wxGetEnv( wxT( "KICAD_DRC_MAX_PER_CODE" ), &overrideText ) )
     {
         long parsed = 0;
 

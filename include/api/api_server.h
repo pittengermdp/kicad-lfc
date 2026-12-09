@@ -22,6 +22,7 @@
 #define KICAD_API_SERVER_H
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -76,6 +77,19 @@ public:
         m_socketPathOverride = aSocketPath;
     }
 
+    /**
+     * Sets a callback invoked on the transport thread right after an incoming request is queued
+     * to the main event loop.
+     *
+     * The headless CLI loop otherwise polls for pending events on a fixed sleep, so every request
+     * waits up to that sleep before it is even seen. A caller that owns the loop can use this to
+     * wake it immediately; the callback must be cheap and thread-safe (no wx calls).
+     */
+    void SetRequestQueuedCallback( std::function<void()> aCallback )
+    {
+        m_requestQueuedCallback = std::move( aCallback );
+    }
+
     std::string SocketPath() const;
 
     const std::string& Token() const { return m_token; }
@@ -108,6 +122,8 @@ private:
     std::string m_token;
 
     std::atomic<bool> m_readyToReply;
+
+    std::function<void()> m_requestQueuedCallback;
 
     wxString m_socketPathOverride;
 

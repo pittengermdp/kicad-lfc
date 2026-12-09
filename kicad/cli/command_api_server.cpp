@@ -20,6 +20,10 @@
 
 #include <csignal>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <mutex>
 
 #include <api/api_handler_common.h>
 #include <api/api_server.h>
@@ -67,8 +71,26 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
 {
     using namespace kiapi::common;
 
+    // The loop below drains wx events; without a wake it would only see a queued request after
+    // its next sleep tick, adding up to 10 ms to every round-trip. The transport thread notifies
+    // this condition variable the moment a request is queued (docs/49 P13). Declared BEFORE the
+    // server so they outlive it: the server's destructor stops the transport thread, and a
+    // callback firing into a destroyed mutex would be undefined.
+    std::mutex              wakeMutex;
+    std::condition_variable wakeCv;
+    bool                    requestQueued = false;
+
     std::unique_ptr<KICAD_API_SERVER> server = std::make_unique<KICAD_API_SERVER>( false );
     API_HANDLER_COMMON                commonHandler;
+
+    server->SetRequestQueuedCallback( [&]()
+            {
+                {
+                    std::lock_guard<std::mutex> lock( wakeMutex );
+                    requestQueued = true;
+                }
+                wakeCv.notify_one();
+            } );
 
     wxString socketPath = wxString::FromUTF8( m_argParser.get<std::string>( ARG_SOCKET ) );
 
@@ -377,6 +399,12 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
     wxString listenPath = wxString::FromUTF8( server->SocketPath() );
     wxFprintf( stdout, "KiCad API server listening at %s\n", listenPath );
 
+    // Readiness is observable, not probed: this line is printed only after the preload loaded and
+    // SetReadyToReply(true), so a driver can wait on it instead of polling a stage. stdout is
+    // fully buffered when redirected to a file — flush, or the line sits in the buffer while the
+    // driver waits (docs/49 P3).
+    fflush( stdout );
+
     auto oldSigInt = std::signal( SIGINT, apiServerSignalHandler );
 #ifdef SIGTERM
     auto oldSigTerm = std::signal( SIGTERM, apiServerSignalHandler );
@@ -387,7 +415,13 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
     while( !g_apiServerExitRequested.load() )
     {
         wxTheApp->ProcessPendingEvents();
-        wxMilliSleep( 10 );
+
+        // Woken by an arriving request; the 10 ms ceiling keeps other wx events (and the exit
+        // flag) flowing when nothing arrives. Replaces a blind wxMilliSleep(10) that charged
+        // every request up to a tick of latency.
+        std::unique_lock<std::mutex> lock( wakeMutex );
+        wakeCv.wait_for( lock, std::chrono::milliseconds( 10 ), [&]{ return requestQueued; } );
+        requestQueued = false;
     }
 
     std::signal( SIGINT, oldSigInt );

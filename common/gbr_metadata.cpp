@@ -27,6 +27,7 @@
 #include <wx/datetime.h>
 
 #include <gbr_metadata.h>
+#include <string_utils.h>
 #include <core/utf8.h>
 
 
@@ -37,7 +38,11 @@ wxString GbrMakeCreationDateAttributeString( GBR_NC_STRING_FORMAT aFormat )
     // date and time format, including time and time zone. Note that this is
     // the date the Gerber file was effectively created,
     // not the time the project of PCB was started
-    wxDateTime date( wxDateTime::GetTimeNow() );
+    // The creation stamp honors KICAD_GERBER_FIXED_DATE for reproducible exports (docs/49 P11):
+    // with it set, an identical board exports byte-identical files -- a fab package can be cached
+    // and two revisions diffed by content. One helper serves X2, X1, the gerber job file and NC
+    // drill, so all four move together; unset, the real creation time is kept.
+    wxDateTime date = GetFixedOrNowDateTime();
 
     // Date format: see http://www.cplusplus.com/reference/ctime/strftime
     wxString timezone_offset;   // ISO 8601 offset from UTC in timezone
